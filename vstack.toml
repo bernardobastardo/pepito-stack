@@ -1,0 +1,4 @@
+# Pepito Stack vstack source catalog.
+# vstack recognizes this repository as a source catalog from the root source dirs
+# (`agents/`, `skills/`, and `pi-extensions/`) plus this mapping config.
+is_source_catalog = true

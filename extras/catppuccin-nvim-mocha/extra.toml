@@ -1,0 +1,13 @@
+name = "catppuccin-nvim-mocha"
+kind = "theme-pack"
+description = "Catppuccin Mocha nvim-inspired Pi theme."
+default-theme = "catppuccin-nvim-mocha"
+targets = ["pi"]
+
+[[themes]]
+id = "catppuccin-nvim-mocha"
+display = "Catppuccin nvim Mocha"
+
+[themes.pi]
+theme-name = "catppuccin-nvim-mocha"
+theme-file = "pi/themes/catppuccin-nvim-mocha.json"
