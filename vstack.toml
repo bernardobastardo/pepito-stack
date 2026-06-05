@@ -4,4 +4,4 @@
 is_source_catalog = true
 
 [agent-frontmatter.opencode]
-orchestrator = { color = "#f97316", model = "openai/gpt-5.5", model-reasoning-effort = "high", mode = "agent" }
+orchestrator = { color = "#f97316", model = "openai/gpt-5.5", model-reasoning-effort = "high", mode = "primary" }
