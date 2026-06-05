@@ -15,6 +15,9 @@
     "README.md",
     "package.json"
   ],
+  "scripts": {
+    "test": "bun test ./tests"
+  },
   "pi": {
     "extensions": [
       "./extensions/agent-selector/index.ts"

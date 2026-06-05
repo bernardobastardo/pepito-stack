@@ -19,11 +19,12 @@ This package is independent from `pi-agents-tmux`. It only discovers agent markd
 
 Agents are discovered from:
 
+- `~/.claude/agents/*.md`
 - `~/.pi/agent/agents/*.md`
-- nearest `.claude/agents/*.md`
-- nearest `.pi/agents/*.md`
+- nearest project-local `.claude/agents/*.md`
+- nearest project-local `.pi/agents/*.md`
 
-When names collide, project agents override user agents, and `.pi/agents` overrides `.claude/agents`.
+When names collide, project agents override user agents, Pi user agents override Claude user agents, and project `.pi/agents` overrides project `.claude/agents`.
 
 ## Settings
 
