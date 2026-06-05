@@ -1,0 +1,105 @@
+{
+  "name": "@vanillagreen/pi-agent-selector",
+  "version": "0.1.0",
+  "description": "Standalone Pi extension for selecting discovered agents from the editor with Tab autocomplete.",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "coding-agent",
+    "agents",
+    "autocomplete"
+  ],
+  "files": [
+    "extensions/",
+    "README.md",
+    "package.json"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/agent-selector/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    }
+  },
+  "vstack": {
+    "extensionManager": {
+      "displayName": "Agent Selector",
+      "settings": [
+        {
+          "key": "selectorEnabled",
+          "label": "Enable agent selector",
+          "description": "Register @agent autocomplete, the /agent command, and selected-agent prompt injection.",
+          "type": "boolean",
+          "default": true,
+          "category": "General",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "trigger",
+          "label": "Autocomplete trigger",
+          "description": "Token prefix that opens agent autocomplete in the editor.",
+          "type": "string",
+          "default": "@",
+          "category": "Autocomplete",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "scope",
+          "label": "Agent discovery scope",
+          "description": "Which agent directories are offered by the selector.",
+          "type": "enum",
+          "enumValues": [
+            "both",
+            "project",
+            "user"
+          ],
+          "default": "both",
+          "category": "Discovery",
+          "apply": "live"
+        },
+        {
+          "key": "defaultAgent",
+          "label": "Default agent",
+          "description": "Agent persona selected automatically when Pi starts. Leave empty for no default.",
+          "type": "string",
+          "default": "",
+          "category": "Discovery",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "maxSuggestions",
+          "label": "Max suggestions",
+          "description": "Maximum number of agents shown in editor autocomplete.",
+          "type": "number",
+          "default": 20,
+          "category": "Autocomplete",
+          "apply": "live"
+        }
+      ],
+      "resources": [
+        {
+          "kind": "command",
+          "name": "/agent",
+          "description": "Select, clear, or inspect the active Pi agent persona."
+        }
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

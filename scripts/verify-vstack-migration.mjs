@@ -129,9 +129,9 @@ const packages = existsSync(packagesDir)
 			.filter((entry) => statSync(join(packagesDir, entry)).isDirectory())
 			.sort()
 	: [];
-if (packages.join(",") !== "pepito-workspaces,pi-agents-tmux") {
+if (packages.join(",") !== "pepito-workspaces,pi-agent-selector,pi-agents-tmux") {
 	fail(
-		`expected exactly pi-agents-tmux and pepito-workspaces packages, found: ${packages.join(",")}`,
+		`expected exactly pepito-workspaces, pi-agent-selector, and pi-agents-tmux packages, found: ${packages.join(",")}`,
 	);
 }
 
@@ -170,10 +170,16 @@ const workspacesPkg = assertJson(
 	join(root, "pi-extensions/pepito-workspaces/package.json"),
 	["./extensions/pepito-workspaces/index.ts"],
 );
+const selectorPkg = assertJson(
+	join(root, "pi-extensions/pi-agent-selector/package.json"),
+	["./extensions/agent-selector/index.ts"],
+);
 if (tmuxPkg?.name !== "@vanillagreen/pi-agents-tmux")
 	fail("tmux package name must be @vanillagreen/pi-agents-tmux");
 if (workspacesPkg?.name !== "pepito-workspaces")
 	fail("workspaces package name must be pepito-workspaces");
+if (selectorPkg?.name !== "@vanillagreen/pi-agent-selector")
+	fail("selector package name must be @vanillagreen/pi-agent-selector");
 if (!workspacesPkg?.dependencies?.yaml)
 	fail("pepito-workspaces must declare yaml dependency");
 
@@ -202,6 +208,7 @@ for (const file of allPackageFiles) {
 
 for (const required of [
 	"pi-extensions/pi-agents-tmux/extensions/subagent/index.ts",
+	"pi-extensions/pi-agent-selector/extensions/agent-selector/index.ts",
 	"pi-extensions/pepito-workspaces/extensions/shared/stacked-widget.ts",
 ]) {
 	if (!existsSync(join(root, required)))
@@ -209,6 +216,7 @@ for (const required of [
 }
 
 checkRelativeImports(join(root, "pi-extensions/pi-agents-tmux"));
+checkRelativeImports(join(root, "pi-extensions/pi-agent-selector"));
 checkRelativeImports(join(root, "pi-extensions/pepito-workspaces"));
 
 if (errors.length) {
