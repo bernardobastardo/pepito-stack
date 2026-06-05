@@ -6,6 +6,7 @@ import {
 	CONFIG_ID,
 	DEFAULT_WORKSPACE_ROOT,
 	MANAGER_CONFIG_ID,
+	PACKAGE_CONFIG_ID,
 	type WorkspaceSettings,
 	WorkspaceValidationError,
 } from "./types.ts";
@@ -72,7 +73,7 @@ function readSettingsFile(settingsPath: string): Record<string, unknown> {
 		const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
 		const config = parsed?.vstack?.extensionManager?.config;
 		const merged: Record<string, unknown> = {};
-		for (const id of [CONFIG_ID, MANAGER_CONFIG_ID])
+		for (const id of [MANAGER_CONFIG_ID, CONFIG_ID, PACKAGE_CONFIG_ID])
 			if (isRecord(config?.[id])) Object.assign(merged, config[id]);
 		return merged;
 	} catch {
