@@ -1,4 +1,5 @@
 export const CONFIG_ID = "@pepito/pepito-workspaces";
+export const PACKAGE_CONFIG_ID = "pepito-workspaces";
 export const MANAGER_CONFIG_ID = "pepito-agent";
 export const DEFAULT_WORKSPACE_ROOT = "~/pepito/workspaces";
 export const METADATA_FILE = ".pepito-workspace.yaml";

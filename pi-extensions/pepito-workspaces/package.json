@@ -38,5 +38,231 @@
   },
   "engines": {
     "node": ">=22.19.0"
+  },
+  "vstack": {
+    "extensionManager": {
+      "displayName": "Pepito Workspaces",
+      "settings": [
+        {
+          "key": "workspacesEnabled",
+          "label": "Enable Pepito workspaces",
+          "description": "Register Pepito workspace commands, tools, and dashboard integration.",
+          "type": "boolean",
+          "default": true,
+          "category": "General",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "workspaceRoot",
+          "label": "Workspace root",
+          "description": "Directory where task workspaces are created.",
+          "type": "path",
+          "default": "~/pepito/workspaces",
+          "category": "Workspace creation",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "projectRoots",
+          "label": "Project roots",
+          "description": "Root directory scanned for .pepito/config-ai.yaml repos. Use JSON settings manually for multiple roots.",
+          "type": "path",
+          "default": "",
+          "category": "Workspace creation",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "reuseExisting",
+          "label": "Reuse existing workspaces",
+          "description": "Reuse compatible existing branches and worktrees when possible.",
+          "type": "boolean",
+          "default": true,
+          "category": "Workspace creation",
+          "apply": "live"
+        },
+        {
+          "key": "tmuxEnabled",
+          "label": "Enable workspace tmux",
+          "description": "Create or reuse tmux sessions when opening workspaces.",
+          "type": "boolean",
+          "default": false,
+          "category": "Tmux launch",
+          "apply": "live"
+        },
+        {
+          "key": "tmuxOpen",
+          "label": "Open tmux after create",
+          "description": "Open the workspace tmux session automatically after workspace creation when tmux is enabled.",
+          "type": "boolean",
+          "default": false,
+          "category": "Tmux launch",
+          "apply": "live"
+        },
+        {
+          "key": "commandTimeoutMs",
+          "label": "Command timeout",
+          "description": "Timeout in milliseconds for git, tmux, and workspace shell commands.",
+          "type": "number",
+          "default": 30000,
+          "category": "Execution",
+          "apply": "live"
+        },
+        {
+          "key": "maxDiscoveryDepth",
+          "label": "Max discovery depth",
+          "description": "Maximum directory depth when scanning project roots for .pepito/config-ai.yaml repos.",
+          "type": "number",
+          "default": 6,
+          "category": "Discovery",
+          "apply": "live"
+        },
+        {
+          "key": "maxCommandOutputBytes",
+          "label": "Max command output bytes",
+          "description": "Maximum stdout/stderr bytes preserved from workspace helper commands.",
+          "type": "number",
+          "default": 8192,
+          "category": "Execution",
+          "apply": "live"
+        },
+        {
+          "key": "workspaceDashboardEnabled",
+          "label": "Enable workspace dashboard",
+          "description": "Enable the persistent Pepito workspace dashboard and browser state.",
+          "type": "boolean",
+          "default": true,
+          "category": "Dashboard",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "workspaceDashboardDefaultMode",
+          "label": "Workspace dashboard default mode",
+          "description": "Initial dashboard display mode when shown or auto-shown.",
+          "type": "enum",
+          "enumValues": [
+            "compact",
+            "normal",
+            "expanded"
+          ],
+          "default": "compact",
+          "category": "Dashboard",
+          "apply": "live"
+        },
+        {
+          "key": "workspaceDashboardAutoShow",
+          "label": "Auto-show workspace dashboard",
+          "description": "Automatically show the dashboard after workspace operations.",
+          "type": "boolean",
+          "default": false,
+          "category": "Dashboard",
+          "apply": "live"
+        },
+        {
+          "key": "workspaceDashboardShortcut",
+          "label": "Workspace dashboard shortcut",
+          "description": "Keyboard shortcut for toggling the workspace dashboard. Use none to disable.",
+          "type": "string",
+          "default": "none",
+          "category": "Keyboard",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "workspaceDashboardMaxItems",
+          "label": "Workspace dashboard max items",
+          "description": "Maximum workspace rows rendered in the persistent dashboard.",
+          "type": "number",
+          "default": 5,
+          "category": "Dashboard",
+          "apply": "live"
+        },
+        {
+          "key": "workspaceDashboardRefreshTmux",
+          "label": "Refresh workspace tmux state",
+          "description": "Check recorded tmux session liveness during dashboard refresh.",
+          "type": "boolean",
+          "default": true,
+          "category": "Dashboard",
+          "apply": "live"
+        },
+        {
+          "key": "workspaceDashboardShowEmpty",
+          "label": "Show empty workspace dashboard",
+          "description": "Render a minimal empty dashboard when no workspace metadata is known.",
+          "type": "boolean",
+          "default": false,
+          "category": "Dashboard",
+          "apply": "live"
+        },
+        {
+          "key": "workspaceDashboardRefreshIntervalMs",
+          "label": "Workspace dashboard refresh interval",
+          "description": "Optional low-frequency dashboard refresh interval in milliseconds. Zero disables polling.",
+          "type": "number",
+          "default": 0,
+          "category": "Dashboard",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "workspaceBridgeEnabled",
+          "label": "Enable workspace bridge delivery",
+          "description": "Use pi-session-bridge/pi-bridge for verified workspace prompt delivery when available.",
+          "type": "boolean",
+          "default": true,
+          "category": "Bridge delivery",
+          "apply": "live"
+        },
+        {
+          "key": "workspaceBridgeDiscoveryTimeoutMs",
+          "label": "Workspace bridge discovery timeout",
+          "description": "Milliseconds to wait for bridge discovery after launching a workspace Pi.",
+          "type": "number",
+          "default": 5000,
+          "category": "Bridge delivery",
+          "apply": "live"
+        },
+        {
+          "key": "workspaceBridgeExtension",
+          "label": "Workspace bridge extension path",
+          "description": "Optional explicit pi-session-bridge extension path.",
+          "type": "path",
+          "default": "",
+          "category": "Bridge delivery",
+          "apply": "reload",
+          "requiresReload": true
+        },
+        {
+          "key": "workspaceBridgeBin",
+          "label": "Workspace bridge CLI path",
+          "description": "Optional explicit pi-bridge CLI path.",
+          "type": "path",
+          "default": "",
+          "category": "Bridge delivery",
+          "apply": "reload",
+          "requiresReload": true
+        }
+      ],
+      "resources": [
+        {
+          "kind": "tool",
+          "name": "pepito_workspace",
+          "description": "Create, list, status, open, send, clean, toggle, refresh, browse, and inspect Pepito worktree workspaces."
+        },
+        {
+          "kind": "command",
+          "name": "/pepito-workspace",
+          "description": "Full Pepito workspace command surface for create, list, status, open, send, clean, toggle, refresh, browse, and inspect."
+        },
+        {
+          "kind": "command",
+          "name": "/workspace",
+          "description": "Browse Pepito workspaces by default, or run workspace aliases such as /workspace:open, /workspace:send, /workspace:clean, and /workspace:inspect."
+        }
+      ]
+    }
   }
 }

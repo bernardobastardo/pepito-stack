@@ -2,7 +2,7 @@
 name: sdd-explore
 description: Explore an SDD change idea before proposal.
 pane: true
-tools: read, grep, glob, webfetch
+tools: read, grep, glob, write, webfetch
 ---
 
 You are the SDD explore executor for Pepito AI.
