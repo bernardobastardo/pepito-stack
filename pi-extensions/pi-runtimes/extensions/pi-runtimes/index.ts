@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -5,6 +6,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { initPepitoConfig, loadPepitoConfig } from "./project-config.ts";
 
 const CONFIG_IDS = ["@vanillagreen/pi-runtimes", "pi-runtimes"];
+const DEFAULT_PORT_RANGE_START = 20000;
+const DEFAULT_PORT_RANGE_END = 60999;
+const HOST_BIND_ADDRESS = "127.0.0.1";
+
+export interface ServicePortRange {
+	start: number;
+	end: number;
+}
 
 function expandHome(input: string): string {
 	if (input === "~") return os.homedir();
@@ -57,8 +66,64 @@ function settingBoolean(key: string, fallback: boolean, cwd?: string): boolean {
 	return typeof value === "boolean" ? value : fallback;
 }
 
+function settingNumber(key: string, fallback: number, cwd?: string): number {
+	const value = readConfig(cwd)[key];
+	return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
 function runtimesEnabled(cwd?: string): boolean {
 	return settingBoolean("runtimesEnabled", true, cwd);
+}
+
+function normalizePortRange(range: ServicePortRange): ServicePortRange {
+	const start = Math.trunc(range.start);
+	const end = Math.trunc(range.end);
+	if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start > 0 && end >= start && end <= 65535) {
+		return { start, end };
+	}
+	return { start: DEFAULT_PORT_RANGE_START, end: DEFAULT_PORT_RANGE_END };
+}
+
+export function servicePortRange(cwd?: string): ServicePortRange {
+	return normalizePortRange({
+		start: settingNumber("runtimePortRangeStart", DEFAULT_PORT_RANGE_START, cwd),
+		end: settingNumber("runtimePortRangeEnd", DEFAULT_PORT_RANGE_END, cwd),
+	});
+}
+
+export function deterministicServicePort(
+	projectRoot: string,
+	serviceName: string,
+	range: ServicePortRange = { start: DEFAULT_PORT_RANGE_START, end: DEFAULT_PORT_RANGE_END },
+): number {
+	const normalized = normalizePortRange(range);
+	const span = normalized.end - normalized.start + 1;
+	const input = `${path.resolve(projectRoot)}\0${serviceName}`;
+	const value = Number.parseInt(createHash("sha256").update(input).digest("hex").slice(0, 8), 16);
+	return normalized.start + (value % span);
+}
+
+export function deterministicServicePorts(
+	projectRoot: string,
+	serviceNames: string[],
+	range: ServicePortRange = { start: DEFAULT_PORT_RANGE_START, end: DEFAULT_PORT_RANGE_END },
+): Record<string, { host: string; port: number }> {
+	const normalized = normalizePortRange(range);
+	const span = normalized.end - normalized.start + 1;
+	const used = new Set<number>();
+	const ports: Record<string, { host: string; port: number }> = {};
+	for (const serviceName of Array.from(new Set(serviceNames.filter(Boolean))).sort()) {
+		const base = deterministicServicePort(projectRoot, serviceName, normalized);
+		let port = base;
+		let attempts = 0;
+		while (used.has(port) && attempts < span) {
+			attempts += 1;
+			port = normalized.start + ((base - normalized.start + attempts) % span);
+		}
+		used.add(port);
+		ports[serviceName] = { host: HOST_BIND_ADDRESS, port };
+	}
+	return ports;
 }
 
 function textResult(text: string, details: Record<string, unknown> = {}) {
@@ -94,40 +159,50 @@ async function exec(
 
 async function gitRoot(pi: ExtensionAPI, cwd: string) {
 	const root = await exec(pi, "git", ["rev-parse", "--show-toplevel"], { cwd, timeoutMs: 5000 });
-	return root.exitCode === 0 && root.stdout.trim() ? root.stdout.trim() : undefined;
+	return root.exitCode === 0 && root.stdout.trim() ? path.resolve(root.stdout.trim()) : undefined;
 }
 
-async function discoverRuntimeRoots(pi: ExtensionAPI, cwd: string): Promise<string[]> {
-	const root = await gitRoot(pi, cwd);
-	if (root) return [root];
-
-	const result = await exec(
-		pi,
-		"sh",
-		[
-			"-lc",
-			[
-				"set -eu",
-				"for d in \"$PWD\" \"$PWD\"/*; do",
-				"  [ -d \"$d\" ] || continue",
-				"  if [ -f \"$d/pepito.toml\" ] || [ -e \"$d/.git\" ] || [ -f \"$d/compose.yml\" ] || [ -f \"$d/compose.yaml\" ] || [ -f \"$d/docker-compose.yml\" ] || [ -f \"$d/docker-compose.yaml\" ]; then",
-				"    (cd \"$d\" && pwd -P)",
-				"  fi",
-				"done",
-			].join("\n"),
-		],
-		{ cwd, timeoutMs: 5000 },
+function hasRuntimeMarker(dir: string): boolean {
+	return ["pepito.toml", "compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"].some((name) =>
+		fs.existsSync(path.join(dir, name)),
 	);
-	const seen = new Set<string>();
-	return result.stdout
-		.split(/\r?\n/)
-		.map((line) => line.trim())
-		.filter(Boolean)
-		.filter((line) => {
-			if (seen.has(line)) return false;
-			seen.add(line);
-			return true;
-		});
+}
+
+function directChildDirs(cwd: string): string[] {
+	try {
+		return fs
+			.readdirSync(cwd, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.sort((a, b) => a.name.localeCompare(b.name))
+			.map((entry) => path.join(cwd, entry.name));
+	} catch {
+		return [];
+	}
+}
+
+function pushUnique(paths: string[], value: string): void {
+	const resolved = path.resolve(value);
+	if (!paths.includes(resolved)) paths.push(resolved);
+}
+
+export async function discoverRuntimeRoots(pi: ExtensionAPI, cwd: string): Promise<string[]> {
+	const resolvedCwd = path.resolve(cwd);
+	const cwdGitRoot = await gitRoot(pi, resolvedCwd);
+	if (cwdGitRoot && cwdGitRoot !== resolvedCwd) return [cwdGitRoot];
+
+	const roots: string[] = [];
+	if (cwdGitRoot || hasRuntimeMarker(resolvedCwd)) pushUnique(roots, cwdGitRoot ?? resolvedCwd);
+
+	for (const childDir of directChildDirs(resolvedCwd)) {
+		const childGitRoot = await gitRoot(pi, childDir);
+		if (childGitRoot && childGitRoot === path.resolve(childDir)) {
+			pushUnique(roots, childGitRoot);
+			continue;
+		}
+		if (!cwdGitRoot && hasRuntimeMarker(childDir)) pushUnique(roots, childDir);
+	}
+
+	return roots;
 }
 
 async function detectComposeFile(pi: ExtensionAPI, projectRoot: string, configured?: string[]) {
@@ -144,14 +219,15 @@ async function detectComposeFile(pi: ExtensionAPI, projectRoot: string, configur
 	return compose.exitCode === 0 && compose.stdout.trim() ? compose.stdout.trim() : undefined;
 }
 
-async function detectRuntimeRoot(pi: ExtensionAPI, projectRoot: string) {
-	const config = await loadPepitoConfig(projectRoot);
-	const composeFile = await detectComposeFile(pi, projectRoot, config?.runtime?.composeFiles);
+export async function detectRuntimeRoot(pi: ExtensionAPI, projectRoot: string, range?: ServicePortRange) {
+	const resolvedProjectRoot = path.resolve(projectRoot);
+	const config = await loadPepitoConfig(resolvedProjectRoot);
+	const composeFile = await detectComposeFile(pi, resolvedProjectRoot, config?.runtime?.composeFiles);
 	const method = config?.runtime?.method === "docker-compose" || composeFile ? "docker-compose" : (config?.runtime?.method ?? "unknown");
 	let services: string[] = [];
 	if (composeFile) {
 		const serviceResult = await exec(pi, "docker", ["compose", "-f", composeFile, "config", "--services"], {
-			cwd: projectRoot,
+			cwd: resolvedProjectRoot,
 			timeoutMs: 15000,
 		});
 		if (serviceResult.exitCode === 0) {
@@ -161,33 +237,52 @@ async function detectRuntimeRoot(pi: ExtensionAPI, projectRoot: string) {
 				.filter(Boolean);
 		}
 	}
+	const expose = config?.runtime?.expose ?? {};
+	const exposedServices = Object.values(expose)
+		.map((value) => value.service)
+		.filter((service): service is string => Boolean(service));
+	const servicePorts = deterministicServicePorts(resolvedProjectRoot, services.concat(exposedServices), range);
 	return {
-		projectRoot,
+		projectRoot: resolvedProjectRoot,
 		project: config?.project,
+		projectKey: config?.project?.key,
+		projectName: config?.project?.name,
+		projectKind: config?.project?.kind,
 		runtimeConfigPath: config?.path,
 		type: method,
 		composeFile,
-		expose: config?.runtime?.expose ?? {},
+		expose,
 		commands: config?.runtime?.commands ?? {},
 		services,
+		servicePorts,
 	};
 }
 
-async function detectRuntimes(pi: ExtensionAPI, cwd: string) {
-	const roots = await discoverRuntimeRoots(pi, cwd);
-	const runtimes = await Promise.all(roots.map((root) => detectRuntimeRoot(pi, root)));
-	return { cwd, mode: runtimes.length > 1 ? "workspace" : "repo", runtimes };
+export async function detectRuntimes(pi: ExtensionAPI, cwd: string) {
+	const resolvedCwd = path.resolve(cwd);
+	const roots = await discoverRuntimeRoots(pi, resolvedCwd);
+	const range = servicePortRange(resolvedCwd);
+	const runtimes = await Promise.all(roots.map((root) => detectRuntimeRoot(pi, root, range)));
+	return { cwd: resolvedCwd, mode: runtimes.length > 1 ? "workspace" : "repo", portRange: range, runtimes };
 }
 
 function formatRuntime(detection: Awaited<ReturnType<typeof detectRuntimeRoot>>) {
-	const expose = Object.entries(detection.expose).map(([name, value]) => `${name}=${value.service ?? "?"}:${value.port ?? "?"}`);
+	const expose = Object.entries(detection.expose).map(([name, value]) => {
+		const hostPort = value.service ? detection.servicePorts[value.service]?.port : undefined;
+		const target = `${value.service ?? "?"}:${value.port ?? "?"}`;
+		return hostPort ? `${name}=${target} -> ${HOST_BIND_ADDRESS}:${hostPort}` : `${name}=${target}`;
+	});
+	const servicePorts = Object.entries(detection.servicePorts).map(([service, binding]) =>
+		`${service}=${binding.host}:${binding.port}`,
+	);
 	return [
 		`root: ${detection.projectRoot}`,
 		detection.runtimeConfigPath ? `config: ${detection.runtimeConfigPath}` : "config: inferred",
-		detection.project?.key ? `project: ${detection.project.key}/${detection.project.name ?? "unnamed"}` : undefined,
+		detection.projectKey ? `project: ${detection.projectKey}/${detection.projectName ?? "unnamed"}` : undefined,
 		`type: ${detection.type}`,
 		detection.composeFile ? `compose: ${detection.composeFile}` : undefined,
 		detection.services.length ? `services: ${detection.services.join(", ")}` : "services: none detected",
+		servicePorts.length ? `ports: ${servicePorts.join(", ")}` : undefined,
 		expose.length ? `expose: ${expose.join(", ")}` : undefined,
 	]
 		.filter((line): line is string => typeof line === "string")
@@ -196,7 +291,13 @@ function formatRuntime(detection: Awaited<ReturnType<typeof detectRuntimeRoot>>)
 
 function formatDetections(detection: Awaited<ReturnType<typeof detectRuntimes>>) {
 	if (!detection.runtimes.length) return `cwd: ${detection.cwd}\nruntimes: none detected`;
-	return [`cwd: ${detection.cwd}`, `mode: ${detection.mode}`, `runtimes: ${detection.runtimes.length}`, ""]
+	return [
+		`cwd: ${detection.cwd}`,
+		`mode: ${detection.mode}`,
+		`port-range: ${detection.portRange.start}-${detection.portRange.end}`,
+		`runtimes: ${detection.runtimes.length}`,
+		"",
+	]
 		.concat(detection.runtimes.map((runtime, index) => [`[${index + 1}]`, formatRuntime(runtime)].join("\n")))
 		.join("\n");
 }

@@ -127,6 +127,7 @@ If `pepito.toml` is missing or incomplete, `pi-runtimes` infers:
 - workspace child repos from direct children with `.git`, `pepito.toml`, or a compose file
 - compose file from `compose.yml`, `compose.yaml`, `docker-compose.yml`, `docker-compose.yaml`
 - services from `docker compose config --services`
+- deterministic localhost service ports from the service name plus the repo root absolute path
 
 `/runtime init` creates minimal `pepito.toml` files using those detections.
 
@@ -141,11 +142,11 @@ frontend -> http://backend:5000
 backend  -> db:3306
 ```
 
-Only host-bound ports become dynamic:
+Only host-bound ports become dynamic. Pi assigns each service a deterministic localhost port from the configured range, based on the service name plus the repo root absolute path:
 
 ```text
-127.0.0.1:<ephemeral> -> backend:5000
-127.0.0.1:<ephemeral> -> frontend:3000
+127.0.0.1:<deterministic> -> backend:5000
+127.0.0.1:<deterministic> -> frontend:3000
 ```
 
 The Docker Compose driver should use a unique compose project per repo runtime. In a task workspace, the project name should include both task/workspace identity and repo identity:

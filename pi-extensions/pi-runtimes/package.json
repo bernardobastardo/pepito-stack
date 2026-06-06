@@ -17,6 +17,9 @@
     "README.md",
     "package.json"
   ],
+  "scripts": {
+    "test": "bun test ./tests"
+  },
   "pi": {
     "extensions": [
       "./extensions/pi-runtimes/index.ts"
@@ -50,6 +53,24 @@
           "category": "General",
           "apply": "reload",
           "requiresReload": true
+        },
+        {
+          "key": "runtimePortRangeStart",
+          "label": "Runtime port range start",
+          "description": "Lowest localhost port that pi-runtimes may assign deterministically to services.",
+          "type": "number",
+          "default": 20000,
+          "category": "Ports",
+          "apply": "live"
+        },
+        {
+          "key": "runtimePortRangeEnd",
+          "label": "Runtime port range end",
+          "description": "Highest localhost port that pi-runtimes may assign deterministically to services.",
+          "type": "number",
+          "default": 60999,
+          "category": "Ports",
+          "apply": "live"
         }
       ],
       "resources": [
