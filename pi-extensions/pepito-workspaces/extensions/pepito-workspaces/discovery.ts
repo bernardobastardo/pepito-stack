@@ -1,7 +1,7 @@
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { repoSlugsForPaths, normalizeProjectKey } from "./names.ts";
-import { loadRepoConfig } from "./repo-config.ts";
+import { hasRepoConfig, loadRepoConfig } from "./repo-config.ts";
 import {
 	type CommandExecutor,
 	type DiscoveredRepo,
@@ -117,7 +117,7 @@ export async function discoverPepitoRepos(options: {
 			for (const entry of entries) {
 				if (!entry.isDirectory()) continue;
 				if (IGNORED.has(entry.name)) continue;
-				if (entry.name.startsWith(".") && entry.name !== ".pepito") continue;
+				if (entry.name.startsWith(".")) continue;
 				queue.push({
 					dir: path.join(current.dir, entry.name),
 					depth: current.depth + 1,
@@ -129,12 +129,7 @@ export async function discoverPepitoRepos(options: {
 	const slugs = repoSlugsForPaths(candidates);
 	const repos: DiscoveredRepo[] = [];
 	for (const candidate of candidates) {
-		if (
-			!(await exists(
-				path.join(candidate.repoRealpath, ".pepito", "config-ai.yaml"),
-			))
-		)
-			continue;
+		if (!(await hasRepoConfig(candidate.repoRealpath))) continue;
 		const config = await loadRepoConfig(candidate.repoRealpath);
 		if (config.projectKey !== projectKey) continue;
 		repos.push({

@@ -8,6 +8,7 @@ import {
 	updateWorkspaceLaunchMetadata,
 } from "./metadata.ts";
 import { normalizeProjectKey, normalizeTaskRef } from "./names.ts";
+import { initRepoConfig } from "./repo-config.ts";
 import { createWorkspacePlan } from "./planner.ts";
 import {
 	defaultSettingsPaths,
@@ -42,6 +43,23 @@ function currentCwd(cwd: string | (() => string)): string {
 	return typeof cwd === "function" ? cwd() : cwd;
 }
 
+async function gitRootOrCwd(exec: CommandExecutor, cwd: string): Promise<string> {
+	const result = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, timeoutMs: 5000 });
+	return result.exitCode === 0 && result.stdout.trim() ? result.stdout.trim() : cwd;
+}
+
+async function detectComposeFile(exec: CommandExecutor, cwd: string): Promise<string | undefined> {
+	const result = await exec(
+		"sh",
+		[
+			"-lc",
+			"for f in compose.yml compose.yaml docker-compose.yml docker-compose.yaml; do test -f \"$f\" && { printf '%s' \"$f\"; exit 0; }; done; exit 1",
+		],
+		{ cwd, timeoutMs: 5000 },
+	);
+	return result.exitCode === 0 && result.stdout.trim() ? result.stdout.trim() : undefined;
+}
+
 export function createWorkspaceService(
 	options: CreateWorkspaceServiceOptions,
 ): WorkspaceService {
@@ -56,6 +74,21 @@ export function createWorkspaceService(
 		await options.afterMutation?.(settings);
 	};
 	return async (params) => {
+		if (params.action === "init") {
+			const repoPath = await gitRootOrCwd(options.exec, currentCwd(options.cwd));
+			const composeFile = await detectComposeFile(options.exec, repoPath);
+			const initialized = await initRepoConfig({
+				repoPath,
+				key: params.projectKey,
+				name: params.repo,
+				runtimeMethod: composeFile ? "docker-compose" : "auto",
+				composeFiles: composeFile ? [composeFile] : undefined,
+			});
+			return {
+				summary: initialized.created ? `created ${initialized.path}` : `${initialized.path} already exists`,
+				details: { action: "init", ...initialized },
+			};
+		}
 		const settings = await settingsFor(params.action === "create");
 		if (!settings.enabled)
 			return {

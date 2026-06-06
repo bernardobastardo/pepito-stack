@@ -1,0 +1,64 @@
+{
+  "name": "pi-runtimes",
+  "version": "0.1.0",
+  "description": "Pi extension for detecting and running project runtimes without requiring workspaces.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "runtimes",
+    "docker-compose",
+    "workspace-compatible"
+  ],
+  "files": [
+    "extensions/",
+    "README.md",
+    "package.json"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/pi-runtimes/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "vstack": {
+    "extensionManager": {
+      "displayName": "Pi Runtimes",
+      "settings": [
+        {
+          "key": "runtimesEnabled",
+          "label": "Enable Pi runtimes",
+          "description": "Register runtime commands and tools for detecting/starting project runtimes.",
+          "type": "boolean",
+          "default": true,
+          "category": "General",
+          "apply": "reload",
+          "requiresReload": true
+        }
+      ],
+      "resources": [
+        {
+          "kind": "command",
+          "name": "/runtime",
+          "description": "Detect and manage the current project's runtime."
+        }
+      ]
+    }
+  }
+}

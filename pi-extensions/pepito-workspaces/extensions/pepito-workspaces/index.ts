@@ -253,6 +253,11 @@ export default function (pi: ExtensionAPI) {
 		handler: async (args: string, ctx: any) =>
 			workspaceCommandHandler(args?.trim() ? `browse ${args}` : "browse", ctx),
 	} as any);
+	pi.registerCommand("workspace:init", {
+		description: "Create a minimal pepito.toml for the current project.",
+		handler: async (args: string, ctx: any) =>
+			workspaceCommandHandler(args?.trim() ? `init ${args}` : "init", ctx),
+	} as any);
 	pi.registerCommand("workspace:browse", {
 		description: "Browse Pepito workspaces.",
 		handler: async (args: string, ctx: any) =>

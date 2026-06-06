@@ -65,8 +65,10 @@ export interface WorkspaceSettings {
 
 export interface RepoConfig {
 	projectKey: string;
+	projectName?: string;
 	branches: { default?: string; urgent?: string };
 	configPath: string;
+	legacyConfigPath?: string;
 }
 
 export interface DiscoveredRepo extends RepoConfig {

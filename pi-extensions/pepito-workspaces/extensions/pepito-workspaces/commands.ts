@@ -18,7 +18,7 @@ export function parsePepitoWorkspaceCommand(
 	const tokens = tokenize(input);
 	const action = tokens.shift();
 	if (!action)
-		throw new Error("Usage: /pepito-workspace create|list|status|open ...");
+		throw new Error("Usage: /pepito-workspace init|create|list|status|open ...");
 	const params: WorkspaceToolParams = { action };
 	const positional: string[] = [];
 	for (let i = 0; i < tokens.length; i++) {
@@ -80,7 +80,10 @@ export function parsePepitoWorkspaceCommand(
 			params.baseBranch = value;
 		} else throw new Error(`Unknown flag ${token}`);
 	}
-	if (action === "create") {
+	if (action === "init") {
+		params.projectKey = positional[0];
+		if (positional[1]) params.repo = positional[1];
+	} else if (action === "create") {
 		params.projectKey = positional.shift();
 		params.task = positional.join(" ");
 	} else if (action === "send") {

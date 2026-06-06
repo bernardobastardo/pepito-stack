@@ -1,4 +1,5 @@
 export type WorkspaceAction =
+	| "init"
 	| "create"
 	| "list"
 	| "status"
@@ -33,6 +34,7 @@ export type WorkspaceService = (
 ) => Promise<{ summary: string; details: Record<string, unknown> }>;
 
 const ACTIONS = new Set([
+	"init",
 	"create",
 	"list",
 	"status",
@@ -106,6 +108,7 @@ export const PepitoWorkspaceToolParameters = {
 		action: {
 			type: "string",
 			enum: [
+				"init",
 				"create",
 				"list",
 				"status",
