@@ -77,7 +77,42 @@
         {
           "kind": "command",
           "name": "/runtime",
-          "description": "Detect and manage the current project's runtime."
+          "description": "Open or refresh a read-only runtime preview widget."
+        },
+        {
+          "kind": "command",
+          "name": "/runtime:detect",
+          "description": "Detect runtimes in the current workspace or repo."
+        },
+        {
+          "kind": "command",
+          "name": "/runtime:status",
+          "description": "Show runtime status, deterministic service ports, and exposed endpoints."
+        },
+        {
+          "kind": "command",
+          "name": "/runtime:ports",
+          "description": "Print exposed runtime URLs and deterministic service ports for copying."
+        },
+        {
+          "kind": "command",
+          "name": "/runtime:start",
+          "description": "Start detected docker-compose runtimes using configured exposed endpoints."
+        },
+        {
+          "kind": "command",
+          "name": "/runtime:stop",
+          "description": "Stop detected docker-compose runtimes without removing volumes or generated state."
+        },
+        {
+          "kind": "command",
+          "name": "/runtime:clean",
+          "description": "Clean detected docker-compose runtimes and generated state after confirmation."
+        },
+        {
+          "kind": "command",
+          "name": "/runtime:init",
+          "description": "Create minimal pepito.toml files for detected runtime repos."
         }
       ]
     }

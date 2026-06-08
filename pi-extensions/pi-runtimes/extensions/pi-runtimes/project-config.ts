@@ -7,7 +7,8 @@ export interface PepitoProjectConfig {
 	runtime?: {
 		method?: string;
 		composeFiles?: string[];
-		expose?: Record<string, { service?: string; port?: number; health?: string }>;
+		expose?: Record<string, { service?: string; port?: number; health?: string; aliases?: string[]; protocol?: string }>;
+		connect?: Record<string, { target?: string; endpoint?: string; port?: number; service?: string; services?: string[]; env?: string; value?: string; required?: boolean }>;
 		commands?: Record<string, string[]>;
 	};
 	workspace?: { defaultBranch?: string; urgentBranch?: string; branchPrefix?: string };
@@ -36,6 +37,14 @@ function parseNumber(raw: string | undefined): number | undefined {
 	if (!raw) return undefined;
 	const value = Number(raw.trim());
 	return Number.isFinite(value) ? value : undefined;
+}
+
+function parseBoolean(raw: string | undefined): boolean | undefined {
+	if (!raw) return undefined;
+	const value = raw.trim().toLowerCase();
+	if (value === "true") return true;
+	if (value === "false") return false;
+	return undefined;
 }
 
 export function parsePepitoToml(content: string, configPath?: string): PepitoProjectConfig {
@@ -71,6 +80,21 @@ export function parsePepitoToml(content: string, configPath?: string): PepitoPro
 			if (key === "service") target.service = stringValue(raw);
 			else if (key === "port") target.port = parseNumber(raw);
 			else if (key === "health") target.health = stringValue(raw);
+			else if (key === "aliases") target.aliases = parseArray(raw);
+			else if (key === "protocol") target.protocol = stringValue(raw);
+		} else if (section.startsWith("runtime.connect.")) {
+			config.runtime ??= {};
+			config.runtime.connect ??= {};
+			const name = section.slice("runtime.connect.".length);
+			const target = (config.runtime.connect[name] ??= {});
+			if (key === "target") target.target = stringValue(raw);
+			else if (key === "endpoint") target.endpoint = stringValue(raw);
+			else if (key === "port") target.port = parseNumber(raw);
+			else if (key === "service") target.service = stringValue(raw);
+			else if (key === "services") target.services = parseArray(raw);
+			else if (key === "env") target.env = stringValue(raw);
+			else if (key === "value") target.value = stringValue(raw);
+			else if (key === "required") target.required = parseBoolean(raw);
 		} else if (section === "runtime.commands") {
 			config.runtime ??= {};
 			config.runtime.commands ??= {};
