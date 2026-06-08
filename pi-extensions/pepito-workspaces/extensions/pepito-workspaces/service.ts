@@ -208,11 +208,10 @@ export function createWorkspaceService(
 			const tmuxRequested =
 				params.action === "send" ||
 				Boolean(prompt) ||
-				Boolean(params.tmux) ||
-				settings.tmuxEnabled;
+				(params.tmux ?? settings.tmuxEnabled);
 			if (tmuxRequested) {
 				const launchPi = params.launchPi ?? true;
-				if (!launchPi)
+				if (!launchPi && (params.action === "send" || Boolean(prompt)))
 					throw new Error(
 						`${params.action} prompt delivery requires Pi launch`,
 					);
@@ -300,8 +299,9 @@ export function createWorkspaceService(
 			maxCommandOutputBytes: settings.maxCommandOutputBytes,
 		});
 		const prompt = params.initialPrompt ?? params.prompt;
-		const tmuxRequested =
-			Boolean(prompt) || (params.tmux ?? settings.tmuxEnabled);
+		if (prompt && params.tmux === false)
+			throw new Error("prompt delivery requires workspace tmux launch");
+		const tmuxRequested = params.tmux ?? (Boolean(prompt) || settings.tmuxEnabled);
 		const launchPi = params.launchPi ?? tmuxRequested;
 		const result = await createWorkspaceTransaction(plan, options.exec);
 		if (tmuxRequested && !plan.dryRun) {

@@ -87,7 +87,7 @@
           "label": "Enable workspace tmux",
           "description": "Create or reuse tmux sessions when opening workspaces.",
           "type": "boolean",
-          "default": false,
+          "default": true,
           "category": "Tmux launch",
           "apply": "live"
         },

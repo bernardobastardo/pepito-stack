@@ -111,7 +111,7 @@ export async function loadWorkspaceSettings(
 		),
 		reuseExisting: bool(merged.reuseExisting, true),
 		transactional: true,
-		tmuxEnabled: bool(merged.tmuxEnabled, false),
+		tmuxEnabled: bool(merged.tmuxEnabled, true),
 		tmuxOpen: bool(merged.tmuxOpen, false),
 		commandTimeoutMs: Math.max(
 			1000,
