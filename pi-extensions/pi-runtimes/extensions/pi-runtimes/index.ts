@@ -8,6 +8,9 @@ import { initPepitoConfig, loadPepitoConfig } from "./project-config.ts";
 const CONFIG_IDS = ["@vanillagreen/pi-runtimes", "pi-runtimes"];
 const DEFAULT_PORT_RANGE_START = 20000;
 const DEFAULT_PORT_RANGE_END = 60999;
+const DEFAULT_READINESS_TIMEOUT_MS = 60000;
+const READINESS_POLL_INTERVAL_MS = 1000;
+const READINESS_PROBE_TIMEOUT_MS = 3000;
 const HOST_BIND_ADDRESS = "127.0.0.1";
 
 export interface ServicePortRange {
@@ -89,6 +92,11 @@ export function servicePortRange(cwd?: string): ServicePortRange {
 		start: settingNumber("runtimePortRangeStart", DEFAULT_PORT_RANGE_START, cwd),
 		end: settingNumber("runtimePortRangeEnd", DEFAULT_PORT_RANGE_END, cwd),
 	});
+}
+
+function runtimeReadinessTimeoutMs(cwd?: string): number {
+	const value = Math.trunc(settingNumber("runtimeReadinessTimeoutMs", DEFAULT_READINESS_TIMEOUT_MS, cwd));
+	return Number.isSafeInteger(value) && value >= 0 ? value : DEFAULT_READINESS_TIMEOUT_MS;
 }
 
 export function deterministicServicePort(
@@ -858,6 +866,97 @@ async function ensureRuntimeNetwork(pi: ExtensionAPI, networkName: string): Prom
 	return created.exitCode === 0 ? `network: ${networkName} created` : `network: ${networkName} create failed (${created.exitCode}) ${created.stderr.trim()}`;
 }
 
+type ReadinessProbeResult = { ok: boolean; reason: string; final?: boolean };
+type ReadinessWaitResult = { ok: boolean; reason: string };
+
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}
+
+function healthEndpointUrl(binding: RuntimePortBinding): string {
+	const health = binding.health ?? "";
+	if (/^https?:\/\//i.test(health)) return health;
+	return `http://${binding.host}:${binding.hostPort}${health.startsWith("/") ? health : `/${health}`}`;
+}
+
+async function waitForReadiness(
+	timeoutMs: number,
+	probe: (remainingMs: number) => Promise<ReadinessProbeResult>,
+): Promise<ReadinessWaitResult> {
+	const started = Date.now();
+	const deadline = started + timeoutMs;
+	let last: ReadinessProbeResult | undefined;
+	while (true) {
+		last = await probe(Math.max(0, deadline - Date.now()));
+		if (last.ok) return { ok: true, reason: last.reason };
+		if (last.final) return { ok: false, reason: last.reason };
+		const remaining = deadline - Date.now();
+		if (remaining <= 0) break;
+		await sleep(Math.min(READINESS_POLL_INTERVAL_MS, remaining));
+	}
+	return { ok: false, reason: `readiness timeout after ${Date.now() - started}ms; ${last?.reason ?? "no readiness probe completed"}` };
+}
+
+async function fetchHealth(url: string, timeoutMs: number): Promise<{ ok: boolean; detail: string }> {
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+	try {
+		const response = await fetch(url, { signal: controller.signal });
+		return { ok: response.ok, detail: `${url} status ${response.status}` };
+	} catch (error) {
+		return { ok: false, detail: `${url} ${error instanceof Error ? error.message : String(error)}` };
+	} finally {
+		clearTimeout(timeout);
+	}
+}
+
+async function waitForHttpReadiness(bindings: RuntimePortBinding[], timeoutMs: number): Promise<ReadinessWaitResult> {
+	return waitForReadiness(timeoutMs, async (remainingMs) => {
+		const probeTimeout = Math.min(READINESS_PROBE_TIMEOUT_MS, Math.max(1, remainingMs || READINESS_PROBE_TIMEOUT_MS));
+		const results = await Promise.all(bindings.map(async (binding) => ({ binding, result: await fetchHealth(healthEndpointUrl(binding), probeTimeout) })));
+		const failed = results.filter((item) => !item.result.ok);
+		if (!failed.length) {
+			return { ok: true, reason: `readiness: health endpoints ready: ${results.map((item) => item.binding.names.join("+") || item.binding.service).join(", ")}` };
+		}
+		return { ok: false, reason: `health endpoints not ready: ${failed.map((item) => `${item.binding.names.join("+") || item.binding.service} ${item.result.detail}`).join(", ")}` };
+	});
+}
+
+async function inspectContainerHealth(pi: ExtensionAPI, containerName: string): Promise<string> {
+	const result = await exec(pi, "docker", ["inspect", containerName, "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}"], { timeoutMs: 15000 });
+	if (result.exitCode !== 0) return "none";
+	return result.stdout.trim() || "none";
+}
+
+async function waitForDockerHealth(pi: ExtensionAPI, plan: ComposeRuntimePlan, timeoutMs: number): Promise<ReadinessWaitResult> {
+	if (!plan.services.length) return { ok: true, reason: "readiness: no compose services to inspect" };
+	return waitForReadiness(timeoutMs, async () => {
+		const statuses = await Promise.all(plan.services.map(async (service) => ({ service, status: await inspectContainerHealth(pi, `${plan.composeProject}-${service}-1`) })));
+		const configured = statuses.filter((item) => item.status !== "none");
+		if (!configured.length) return { ok: true, reason: "readiness: no Docker health checks configured" };
+		const unhealthy = configured.filter((item) => item.status === "unhealthy");
+		if (unhealthy.length) return { ok: false, final: true, reason: `readiness failed: Docker health unhealthy: ${unhealthy.map((item) => `${item.service}=${item.status}`).join(", ")}` };
+		const pending = configured.filter((item) => item.status !== "healthy");
+		if (!pending.length) return { ok: true, reason: `readiness: Docker health ready: ${configured.map((item) => item.service).join(", ")}` };
+		return { ok: false, reason: `Docker health not ready: ${pending.map((item) => `${item.service}=${item.status}`).join(", ")}` };
+	});
+}
+
+async function waitForProviderReadiness(pi: ExtensionAPI, plan: ComposeRuntimePlan, timeoutMs: number): Promise<ReadinessWaitResult> {
+	const healthBindings = plan.bindings.filter((binding) => binding.health && (binding.protocol || "tcp") === "tcp");
+	if (healthBindings.length) return waitForHttpReadiness(healthBindings, timeoutMs);
+	return waitForDockerHealth(pi, plan, timeoutMs);
+}
+
+function requiredConsumerConnections(runtime: RuntimeRootDetection, network: RuntimeNetworkContext): RuntimeConnectionPlan[] {
+	const connections: RuntimeConnectionPlan[] = [];
+	for (const [consumerRoot, values] of network.connectionsByRoot.entries()) {
+		if (consumerRoot === runtime.projectRoot) continue;
+		connections.push(...values.filter((connection) => connection.required && connection.providerRoot === runtime.projectRoot));
+	}
+	return connections;
+}
+
 function orderedRuntimes(
 	detection: RuntimeDetection,
 	network: RuntimeNetworkContext,
@@ -894,6 +993,7 @@ async function runComposeLifecycle(pi: ExtensionAPI, detection: RuntimeDetection
 	if (!detection.runtimes.length) return `${action}: no runtimes detected`;
 	const network = buildNetworkContext(detection);
 	const startResults = new Map<string, { ok: boolean; reason: string }>();
+	const readinessTimeout = runtimeReadinessTimeoutMs(detection.cwd);
 	const lines = [`runtime:${action}`, `network: ${network.name}`];
 	if (network.aliasCollisions.length) lines.push(`alias-collisions: ${Array.from(new Set(network.aliasCollisions)).join(", ")}`);
 	if (action === "start") lines.push(await ensureRuntimeNetwork(pi, network.name));
@@ -946,11 +1046,20 @@ async function runComposeLifecycle(pi: ExtensionAPI, detection: RuntimeDetection
 		await writeComposeOverride(plan);
 		const actionArgs = action === "start" ? ["up", "-d"] : ["down", "--remove-orphans", ...(action === "clean" ? ["--volumes"] : [])];
 		const result = await exec(pi, "docker", composeArgs(plan, actionArgs), { cwd: runtime.projectRoot, timeoutMs: 120000 });
-		const summary = result.exitCode === 0 ? "ok" : `failed (${result.exitCode})`;
-		startResults.set(runtime.projectRoot, { ok: result.exitCode === 0, reason: summary });
+		let ok = result.exitCode === 0;
+		let summary = ok ? "ok" : `failed (${result.exitCode})`;
+		const readiness = action === "start" && ok && requiredConsumerConnections(runtime, network).length
+			? await waitForProviderReadiness(pi, plan, readinessTimeout)
+			: undefined;
+		if (readiness && !readiness.ok) {
+			ok = false;
+			summary = `failed (${readiness.reason})`;
+		}
+		startResults.set(runtime.projectRoot, { ok, reason: summary });
 		lines.push(`${label}: ${summary}; project=${plan.composeProject}; state=${plan.stateDir}`);
 		const containers = predictedContainerNames(plan);
 		if (containers.length) lines.push(`  containers: ${containers.join(", ")}`);
+		if (readiness) lines.push(`  ${readiness.reason}`);
 		if (action === "start") {
 			for (const binding of plan.bindings) lines.push(`  ${binding.names.join("+") || binding.service}: ${exposedEndpointUrl(binding)} -> ${binding.service}:${binding.targetPort}/${binding.protocol}`);
 		}

@@ -421,6 +421,139 @@ describe("pi-runtimes commands", () => {
 		});
 	});
 
+	test("runtime:start waits for provider health endpoint before dependent frontend", async () => {
+		await withTempProject(async (workspace) => {
+			const backend = join(workspace, "backend");
+			const frontend = join(workspace, "frontend");
+			mkdirSync(backend, { recursive: true });
+			mkdirSync(frontend, { recursive: true });
+			writeFileSync(join(backend, "docker-compose.yml"), "services:\n  backend:\n    image: backend\n    ports:\n      - \"5000:5000\"\n", "utf8");
+			writeFileSync(join(frontend, "docker-compose.yml"), "services:\n  nuxt:\n    image: frontend\n", "utf8");
+			writeFileSync(join(backend, "pepito.toml"), [
+				"[project]",
+				'name = "grupoindieprof-backend"',
+				'key = "grupoindieprof"',
+				'kind = "backend"',
+				"",
+				"[runtime]",
+				'method = "docker-compose"',
+				'compose_files = ["docker-compose.yml"]',
+				"",
+				"[runtime.expose.app]",
+				'service = "backend"',
+				"port = 5000",
+				'health = "/health"',
+				'aliases = ["backend-app", "grupoindieprof-backend-app"]',
+			].join("\n"), "utf8");
+			writeFileSync(join(frontend, "pepito.toml"), [
+				"[project]",
+				'name = "grupoindieprof-frontend"',
+				'key = "grupoindieprof"',
+				'kind = "frontend"',
+				"",
+				"[runtime]",
+				'method = "docker-compose"',
+				'compose_files = ["docker-compose.yml"]',
+				"",
+				"[runtime.connect.api]",
+				'endpoint = "backend.app"',
+				'service = "nuxt"',
+				'env = "NUXT_PUBLIC_API_URL"',
+			].join("\n"), "utf8");
+			const events: string[] = [];
+			const originalFetch = globalThis.fetch;
+			(globalThis as any).fetch = async (input: unknown) => {
+				events.push(`fetch:${String(input)}`);
+				return { ok: true, status: 200 } as Response;
+			};
+			const pi = fakePi([backend, frontend], {}, {
+				[resolve(backend)]: composeConfig({ backend: [{ target: 5000 }] }),
+				[resolve(frontend)]: composeConfig({ nuxt: [] }),
+			});
+			const originalExec = pi.exec;
+			pi.exec = async (command: string, args: string[], options?: ExecOptions) => {
+				const result = await originalExec(command, args, options);
+				if (command === "docker" && args.includes("up")) events.push(`up:${resolve(options?.cwd ?? "")}`);
+				return result;
+			};
+			const commands = installExtension(pi);
+
+			try {
+				const result = await commands.get("runtime:start")!.handler("", makeCtx(workspace));
+
+				expect(result).toContain("readiness: health endpoints ready: app");
+				expect(events).toEqual([
+					`up:${resolve(backend)}`,
+					`fetch:http://127.0.0.1:${deterministicEndpointPort(resolve(backend), "backend", 5000, "tcp")}/health`,
+					`up:${resolve(frontend)}`,
+				]);
+			} finally {
+				globalThis.fetch = originalFetch;
+			}
+		});
+	});
+
+	test("runtime:start skips required consumer when provider health readiness times out", async () => {
+		await withTempProject(async (workspace) => {
+			mkdirSync(join(workspace, ".pi"), { recursive: true });
+			writeFileSync(join(workspace, ".pi", "settings.json"), JSON.stringify({ vstack: { extensionManager: { config: { "pi-runtimes": { runtimeReadinessTimeoutMs: 1 } } } } }), "utf8");
+			const backend = join(workspace, "backend");
+			const frontend = join(workspace, "frontend");
+			mkdirSync(backend, { recursive: true });
+			mkdirSync(frontend, { recursive: true });
+			writeFileSync(join(backend, "docker-compose.yml"), "services:\n  backend:\n    image: backend\n    ports:\n      - \"5000:5000\"\n", "utf8");
+			writeFileSync(join(frontend, "docker-compose.yml"), "services:\n  nuxt:\n    image: frontend\n", "utf8");
+			writeFileSync(join(backend, "pepito.toml"), [
+				"[project]",
+				'name = "grupoindieprof-backend"',
+				'key = "grupoindieprof"',
+				'kind = "backend"',
+				"",
+				"[runtime]",
+				'method = "docker-compose"',
+				'compose_files = ["docker-compose.yml"]',
+				"",
+				"[runtime.expose.app]",
+				'service = "backend"',
+				"port = 5000",
+				'health = "/health"',
+			].join("\n"), "utf8");
+			writeFileSync(join(frontend, "pepito.toml"), [
+				"[project]",
+				'name = "grupoindieprof-frontend"',
+				'key = "grupoindieprof"',
+				'kind = "frontend"',
+				"",
+				"[runtime]",
+				'method = "docker-compose"',
+				'compose_files = ["docker-compose.yml"]',
+				"",
+				"[runtime.connect.api]",
+				'endpoint = "backend.app"',
+				'service = "nuxt"',
+				'env = "NUXT_PUBLIC_API_URL"',
+			].join("\n"), "utf8");
+			const originalFetch = globalThis.fetch;
+			(globalThis as any).fetch = async () => ({ ok: false, status: 503 }) as Response;
+			const pi = fakePi([backend, frontend], {}, {
+				[resolve(backend)]: composeConfig({ backend: [{ target: 5000 }] }),
+				[resolve(frontend)]: composeConfig({ nuxt: [] }),
+			});
+			const commands = installExtension(pi);
+
+			try {
+				const result = await commands.get("runtime:start")!.handler("", makeCtx(workspace));
+
+				expect(result).toContain("grupoindieprof-backend: failed (readiness timeout");
+				expect(result).toContain("health endpoints not ready: app");
+				expect(result).toContain("grupoindieprof-frontend: skipped; required providers unavailable: backend.app from grupoindieprof-backend failed");
+				expect(pi.calls.filter((call: ExecCall) => call.command === "docker" && call.args.includes("up")).map((call: ExecCall) => call.cwd)).toEqual([resolve(backend)]);
+			} finally {
+				globalThis.fetch = originalFetch;
+			}
+		});
+	});
+
 	test("runtime:start orders multi-hop required provider chain before consumers", async () => {
 		await withTempProject(async (workspace) => {
 			const database = join(workspace, "database");
