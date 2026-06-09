@@ -66,7 +66,7 @@
         {
           "key": "projectRoots",
           "label": "Project roots",
-          "description": "Root directory scanned for .pepito/config-ai.yaml repos. Use JSON settings manually for multiple roots.",
+          "description": "Root directory scanned for pepito.toml repos. Use JSON settings manually for multiple roots.",
           "type": "path",
           "default": "",
           "category": "Workspace creation",
@@ -112,7 +112,7 @@
         {
           "key": "maxDiscoveryDepth",
           "label": "Max discovery depth",
-          "description": "Maximum directory depth when scanning project roots for .pepito/config-ai.yaml repos.",
+          "description": "Maximum directory depth when scanning project roots for pepito.toml repos.",
           "type": "number",
           "default": 6,
           "category": "Discovery",

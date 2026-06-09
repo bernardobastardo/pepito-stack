@@ -68,7 +68,6 @@ export interface RepoConfig {
 	projectName?: string;
 	branches: { default?: string; urgent?: string };
 	configPath: string;
-	legacyConfigPath?: string;
 }
 
 export interface DiscoveredRepo extends RepoConfig {

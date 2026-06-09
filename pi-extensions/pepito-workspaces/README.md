@@ -96,12 +96,7 @@ can discover both repos when both are under configured project roots.
 
 ## Legacy config
 
-Discovery now prefers:
-
-1. `pepito.toml`
-2. `.pepito/config-ai.yaml` legacy fallback
-
-`.pepito/config-ai.yaml` is still accepted for migration, but new projects should use `pepito.toml`.
+Discovery uses `pepito.toml` as the source of truth for project keys. `.pepito/config-ai.yaml` is not used to identify or group repos.
 
 ## Runtime relation
 
@@ -117,6 +112,6 @@ The task workspace may contain multiple repos. `pi-runtimes` detects all direct 
 ## Included support files
 
 - `extensions/shared/stacked-widget.ts` is included because `pepito-workspaces/index.ts` imports it directly.
-- `yaml` is declared as a runtime dependency because legacy `.pepito/config-ai.yaml` loading still uses `extensions/pepito-workspaces/yaml.ts`.
+- `yaml` is declared as a runtime dependency because workspace metadata loading uses `extensions/pepito-workspaces/yaml.ts`.
 
 The standalone `bin/pi-workspace.js` wrapper is intentionally not included because it is not directly required by the Pi extension runtime in this migration scope.
