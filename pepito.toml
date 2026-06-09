@@ -1,0 +1,10 @@
+[project]
+name = "pepito-stack"
+key = "STA"
+
+[runtime]
+method = "auto"
+
+[workspace]
+default_branch = "main"
+branch_prefix = "task/"
