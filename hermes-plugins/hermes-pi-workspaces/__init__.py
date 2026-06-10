@@ -1,0 +1,23 @@
+"""Hermes plugin for Pi/vstack workspaces.
+
+Hermes owns workspace creation/management here: repository discovery, task
+branches/worktrees, metadata, optional tmux/Pi launch, prompt artifacts, status,
+history, result, stop, and cleanup. Pi is only the runtime launched inside an
+already-created Hermes workspace.
+"""
+
+from .tools import TOOLS, check_available
+
+
+def register(ctx) -> None:
+    """Register Pi workspace tools with Hermes."""
+    for tool in TOOLS:
+        ctx.register_tool(
+            name=tool["name"],
+            toolset="pi_workspaces",
+            schema=tool["schema"],
+            handler=tool["handler"],
+            check_fn=check_available,
+            emoji="🧩",
+            description=tool["schema"].get("description"),
+        )

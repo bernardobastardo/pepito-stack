@@ -1,0 +1,17 @@
+name: hermes-pi-workspaces
+version: 0.2.0
+description: Native Hermes workspace manager for Pi/vstack task workspaces.
+author: Hermes Agent
+kind: standalone
+provides_tools:
+  - pi_workspace_create
+  - pi_workspace_create_for_kanban
+  - pi_workspace_list
+  - pi_workspace_state
+  - pi_workspace_send
+  - pi_workspace_steer
+  - pi_workspace_follow_up
+  - pi_workspace_history
+  - pi_workspace_result
+  - pi_workspace_stop
+  - pi_workspace_clean
