@@ -18,6 +18,7 @@ def config_get(args: dict[str, Any]) -> dict[str, Any]:
             "settingsPath": str(target),
             "scope": config.config_scope(args),
             "format": config.CONFIG_STORAGE_FORMAT,
+            "editor": config.config_editor_metadata(),
         },
     }
 

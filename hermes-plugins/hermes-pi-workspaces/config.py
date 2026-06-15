@@ -152,10 +152,12 @@ class WorkspaceConfig:
             "config_diagnostics": list(self.diagnostics),
         }
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, include_diagnostics: bool = False) -> dict[str, Any]:
         data = asdict(self)
         data["workspaceRoot"] = str(self.workspaceRoot)
         data["projectRoots"] = [str(root) for root in self.projectRoots]
+        if not include_diagnostics:
+            data.pop("diagnostics", None)
         return data
 
 
@@ -291,12 +293,80 @@ CONFIG_FIELDS = {
     "compatibility",
 }
 
+RESPONSE_ONLY_CONFIG_FIELDS = {
+    "diagnostics",
+    "configDiagnostics",
+    "config_diagnostics",
+}
+
 NESTED_CONFIG_FIELDS = {
     "dashboard": {"enabled", "defaultMode", "autoShow", "refreshIntervalMs", "maxItems", "showInactive", "showExternal", "refreshRuntime"},
     "bridge": {"enabled", "bin", "discoveryTimeoutMs", "requireAckForInteractiveControls", "extensionOverride"},
     "fallback": {"enabled", "allowTmuxSendKeys", "requireVerifiedCwd", "labelDegradedControls"},
     "compatibility": {"readLegacyMetadata", "deprecationWarnings", "compatibilityWindow"},
 }
+
+
+def config_editor_metadata() -> dict[str, Any]:
+    """Return dashboard editor metadata owned by the backend config schema."""
+    return {
+        "defaults": WorkspaceConfig().to_dict(),
+        "sections": [
+            {
+                "title": "Workspace",
+                "description": "Core workspace and launch behavior.",
+                "fields": [
+                    {"path": "workspaceRoot", "label": "Workspace root", "control": "text", "placeholder": DEFAULT_WORKSPACE_ROOT},
+                    {"path": "piBin", "label": "Pi binary", "control": "text", "placeholder": "pi"},
+                    {"path": "commandTimeoutMs", "label": "Command timeout ms", "control": "number", "min": 1},
+                    {"path": "maxDiscoveryDepth", "label": "Max discovery depth", "control": "number", "min": 0},
+                    {"path": "projectRoots", "label": "Project roots", "control": "textarea", "rows": 5, "placeholder": "/home/you/projects\n/home/you/other-projects", "help": "One root per line. These roots are scanned for pepito.toml repositories."},
+                    {"path": "enabled", "label": "Workspaces enabled", "control": "checkbox"},
+                    {"path": "reuseExisting", "label": "Reuse existing workspace", "control": "checkbox"},
+                    {"path": "tmuxEnabled", "label": "Use tmux sessions", "control": "checkbox"},
+                    {"path": "launchPiDefault", "label": "Launch Pi by default", "control": "checkbox"},
+                ],
+            },
+            {
+                "title": "Dashboard",
+                "description": "Dashboard display and refresh behavior.",
+                "fields": [
+                    {"path": "dashboard.defaultMode", "label": "Default mode", "control": "select", "options": [{"value": "list", "label": "List"}, {"value": "detail", "label": "Detail"}]},
+                    {"path": "dashboard.refreshIntervalMs", "label": "Refresh interval ms", "control": "number", "min": 1},
+                    {"path": "dashboard.maxItems", "label": "Max items", "control": "number", "min": 0},
+                    {"path": "dashboard.enabled", "label": "Dashboard enabled", "control": "checkbox"},
+                    {"path": "dashboard.autoShow", "label": "Auto-show dashboard", "control": "checkbox"},
+                    {"path": "dashboard.showInactive", "label": "Show inactive workspaces", "control": "checkbox"},
+                    {"path": "dashboard.showExternal", "label": "Show external workspaces", "control": "checkbox"},
+                    {"path": "dashboard.refreshRuntime", "label": "Refresh runtime state", "control": "checkbox"},
+                ],
+            },
+            {
+                "title": "Bridge",
+                "description": "pi-bridge discovery and control settings.",
+                "fields": [
+                    {"path": "bridge.bin", "label": "Bridge binary", "control": "text", "placeholder": "pi-bridge"},
+                    {"path": "bridge.discoveryTimeoutMs", "label": "Discovery timeout ms", "control": "number", "min": 1},
+                    {"path": "bridge.extensionOverride", "label": "Extension override", "control": "text", "placeholder": "Optional", "blankAsNull": True},
+                    {"path": "bridge.enabled", "label": "Bridge enabled", "control": "checkbox"},
+                    {"path": "bridge.requireAckForInteractiveControls", "label": "Require ack for interactive controls", "control": "checkbox"},
+                ],
+            },
+            {
+                "title": "Fallback and compatibility",
+                "description": "Degraded transport and migration-window behavior.",
+                "fields": [
+                    {"path": "compatibility.compatibilityWindow", "label": "Compatibility window", "control": "text", "placeholder": "migration"},
+                    {"path": "fallback.enabled", "label": "Fallback enabled", "control": "checkbox"},
+                    {"path": "fallback.allowTmuxSendKeys", "label": "Allow tmux send-keys fallback", "control": "checkbox"},
+                    {"path": "fallback.requireVerifiedCwd", "label": "Require verified cwd", "control": "checkbox"},
+                    {"path": "fallback.labelDegradedControls", "label": "Label degraded controls", "control": "checkbox"},
+                    {"path": "compatibility.readLegacyMetadata", "label": "Read legacy metadata", "control": "checkbox"},
+                    {"path": "compatibility.deprecationWarnings", "label": "Show deprecation warnings", "control": "checkbox"},
+                ],
+            },
+        ],
+    }
 
 
 def config_scope(args: dict[str, Any] | None = None) -> str:
@@ -333,7 +403,9 @@ def config_payload_from_args(args: dict[str, Any] | None = None) -> dict[str, An
         raise ValueError("config must be an object")
     has_explicit_config = isinstance(args.get("config"), dict)
     raw = args.get("config") if has_explicit_config else args
-    ignored = set() if has_explicit_config else {"scope", "project", "projectScope", "cwd", "dryRun", "diagnostics"}
+    ignored = set(RESPONSE_ONLY_CONFIG_FIELDS)
+    if not has_explicit_config:
+        ignored.update({"scope", "project", "projectScope", "cwd", "dryRun"})
     payload = {k: v for k, v in raw.items() if k not in ignored and v is not None}
     normalized, _ = normalize_keys(payload, "config-tool")
     unknown = sorted(k for k in normalized if k not in CONFIG_FIELDS and k != "legacyTimeoutSeconds")

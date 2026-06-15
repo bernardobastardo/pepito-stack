@@ -1,7 +1,0 @@
-name: hermes-task-orchestrator
-version: "0.1.0"
-description: "Coordinate Kanban tasks with Pi workspace and executor seams."
-author: NousResearch
-kind: standalone
-provides_tools:
-  - task_orchestrator_run

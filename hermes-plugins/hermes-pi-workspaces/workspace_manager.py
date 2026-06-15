@@ -59,6 +59,8 @@ class RepoInfo:
     repo_id: str
     project_key: str
     project_name: str | None
+    project_name_key: str | None
+    declared_project_key: str | None
     default_branch: str
     urgent_branch: str | None
 
@@ -143,10 +145,16 @@ def load_repo_config(repo: Path) -> dict[str, Any]:
     project = data.get("project") or {}
     workspace = data.get("workspace") or {}
     branches = data.get("branches") or {}
-    key = project.get("key") or project.get("name") or repo.name
+    raw_key = str(project.get("key")).strip() if project.get("key") is not None else ""
+    raw_name = str(project.get("name")).strip() if project.get("name") is not None else ""
+    declared_project_key = normalize_project_key(raw_key) if raw_key else None
+    project_name_key = normalize_project_key(raw_name) if raw_name else None
+    effective_key = declared_project_key or project_name_key or normalize_project_key(repo.name)
     return {
-        "project_key": normalize_project_key(str(key)),
-        "project_name": str(project.get("name")) if project.get("name") else None,
+        "project_key": effective_key,
+        "declared_project_key": declared_project_key,
+        "project_name": raw_name or None,
+        "project_name_key": project_name_key,
         "default_branch": str(workspace.get("default_branch") or branches.get("default") or "main"),
         "urgent_branch": str(branches.get("urgent")) if branches.get("urgent") else None,
     }
@@ -187,21 +195,44 @@ def discover_repos(project_roots: list[Path], project_key: str, max_depth: int) 
                 entries = list(current.iterdir())
             except OSError:
                 continue
-            for entry in entries:
+            for entry in sorted(entries, key=lambda item: item.name):
                 if entry.is_dir() and entry.name not in IGNORED_DIRS and not entry.name.startswith("."):
                     queue.append((entry, depth + 1))
 
     unique_paths = sorted({top for _, _, top in candidates})
     slugs = repo_slug_map(unique_paths)
-    repos: list[RepoInfo] = []
+    discovered: list[RepoInfo] = []
     for root, source, top in candidates:
         config = load_repo_config(top)
-        if not config or config["project_key"] != project_key:
+        if not config:
             continue
-        repos.append(RepoInfo(source, top, root, slugs[top], config["project_key"], config["project_name"], config["default_branch"], config["urgent_branch"]))
-    if not repos:
-        raise WorkspaceValidationError(f"no matching repos found for project {project_key}")
-    return sorted(repos, key=lambda r: r.repo_id)
+        discovered.append(
+            RepoInfo(
+                source,
+                top,
+                root,
+                slugs[top],
+                config["project_key"],
+                config["project_name"],
+                config.get("project_name_key"),
+                config.get("declared_project_key"),
+                config["default_branch"],
+                config["urgent_branch"],
+            )
+        )
+
+    key_matches = [repo for repo in discovered if repo.declared_project_key == project_key]
+    if key_matches:
+        return sorted(key_matches, key=lambda r: r.repo_id)
+
+    name_matches = sorted([repo for repo in discovered if repo.project_name_key == project_key], key=lambda r: r.repo_id)
+    if len(name_matches) == 1:
+        return name_matches
+    if len(name_matches) > 1:
+        details = ", ".join(f"{repo.repo_id}={repo.source_realpath}" for repo in name_matches[:10])
+        raise WorkspaceValidationError(f"ambiguous project name fallback for {project_key}: {details}")
+
+    raise WorkspaceValidationError(f"no matching repos found for project key or project name {project_key}")
 
 
 def repos_from_args(args: dict[str, Any], settings: dict[str, Any], project_key: str) -> list[RepoInfo]:
@@ -231,6 +262,8 @@ def repos_from_args(args: dict[str, Any], settings: dict[str, Any], project_key:
                     repo_id=slugs[top],
                     project_key=config.get("project_key") or project_key,
                     project_name=config.get("project_name"),
+                    project_name_key=config.get("project_name_key"),
+                    declared_project_key=config.get("declared_project_key"),
                     default_branch=config.get("default_branch") or "main",
                     urgent_branch=config.get("urgent_branch"),
                 )
@@ -403,6 +436,7 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
     base_branch_arg = args.get("base_branch") or args.get("baseBranch")
     urgent = bool(args.get("urgent", False))
     branch_base_kind = "explicit" if base_branch_arg else "urgent" if urgent else "default"
+    project_match = "explicit-repos" if args.get("repos") else "key" if any(repo.declared_project_key == project_key for repo in repos) else "project-name-fallback"
 
     planned: list[dict[str, Any]] = []
     for repo in repos:
@@ -422,6 +456,8 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
             "repo": repo,
             "repoId": repo.repo_id,
             "projectKey": repo.project_key,
+            "projectName": repo.project_name,
+            "projectMatch": "key" if repo.declared_project_key == project_key else "project-name-fallback" if repo.project_name_key == project_key else "explicit-repo",
             "sourcePath": str(repo.source_path),
             "sourceRealpath": str(repo.source_realpath),
             "worktreePath": str(worktree_path),
@@ -439,6 +475,7 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
         "kind": METADATA_KIND,
         "taskRef": task_ref,
         "projectKey": project_key,
+        "projectResolution": {"requested": project_key, "match": project_match, "source": "explicit-repos" if args.get("repos") else "configured-projectRoots"},
         "status": "draft" if dry_run else "ready",
         "workspaceRoot": str(workspace_root),
         "taskWorkspacePath": str(task_workspace),
@@ -482,79 +519,78 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
         write_metadata(metadata)
         raise
 
-    if prompt:
-        prompt_entry = write_prompt(task_workspace, metadata, str(prompt), "initial")
-        metadata["tmux"]["prompts"].append(prompt_entry)
-        write_history_event(task_workspace, {"type": "prompt", "kind": "initial", "prompt": prompt_entry})
-
     tmux_requested = bool(args.get("tmux", settings["tmux_enabled"]))
     launch_pi_requested = bool(args.get("launch_pi", args.get("launchPi", settings["launch_pi"])))
     if tmux_requested or launch_pi_requested:
-        metadata["tmux"] = launch_tmux(metadata, settings, launch_pi=launch_pi_requested, prompt=prompt)
+        metadata["tmux"] = launch_tmux(metadata, settings, launch_pi=launch_pi_requested)
+    if prompt:
+        launch = metadata.get("tmux", {}).get("launch", {})
+        can_deliver_initial = launch_pi_requested and metadata.get("tmux", {}).get("available") is True and launch.get("status") in {"launched", "reused"} and not launch.get("diagnostics")
+        if can_deliver_initial:
+            from .config import resolve_config as _resolve_config
+            from .controls import deliver_prompt
+
+            deliver_prompt(task_workspace, metadata, str(prompt), "initial", _resolve_config(args))
+        else:
+            prompt_entry = record_prompt(metadata, str(prompt), "initial")
+            metadata.setdefault("tmux", {}).setdefault("prompts", []).append(prompt_entry)
+            write_history_event(task_workspace, {"type": "prompt", "kind": "initial", "prompt": prompt_entry})
 
     path = write_metadata(metadata)
     return {"success": True, "summary": f"Workspace {task_ref} ready with {len(metadata['repos'])} repo(s).", "data": metadata | {"metadataPath": str(path)}}
 
 
-def write_prompt(task_workspace: Path, metadata: dict[str, Any], prompt: str, kind: str) -> dict[str, Any]:
-    prompts_dir = pepito_dir(task_workspace) / "prompts"
-    prompts_dir.mkdir(parents=True, exist_ok=True)
-    prompt_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
-    safe_kind = normalize_slug(kind, "prompt")
-    target = prompts_dir / f"{prompt_id}-{safe_kind}.md"
-    target.write_text(prompt, encoding="utf8")
+def record_prompt(metadata: dict[str, Any], prompt: str, kind: str) -> dict[str, Any]:
     return {
-        "id": prompt_id,
+        "id": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2),
         "kind": kind,
         "status": "written",
         "deliveryState": "none",
-        "deliveryMethod": "artifact",
-        "promptArtifact": str(target),
+        "deliveryMethod": "inline",
+        "promptText": prompt,
         "createdAt": now(),
         "fallbackCommands": [],
     }
+
+
+def write_prompt(task_workspace: Path, metadata: dict[str, Any], prompt: str, kind: str) -> dict[str, Any]:
+    """Explicit audit/debug prompt file writer; not used by the default inline flow."""
+    entry = record_prompt(metadata, prompt, kind)
+    prompts_dir = pepito_dir(task_workspace) / "prompts"
+    prompts_dir.mkdir(parents=True, exist_ok=True)
+    safe_kind = normalize_slug(kind, "prompt")
+    target = prompts_dir / f"{entry['id']}-{safe_kind}.md"
+    target.write_text(prompt, encoding="utf8")
+    entry.update({"deliveryMethod": "artifact", "promptArtifact": str(target)})
+    return entry
 
 
 def tmux_session_name(task_ref: str) -> str:
     return normalize_slug(f"pepito-{task_ref}", "pepito-workspace").replace("/", "-")[:80]
 
 
-def launch_tmux(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: bool, prompt: Any = None) -> dict[str, Any]:
+def launch_tmux(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: bool) -> dict[str, Any]:
     tmux_available = shutil.which("tmux") is not None
     pi_bin = settings["pi_bin"]
     pi_available = shutil.which(pi_bin) is not None
     first_repo = metadata["repos"][0]["worktreePath"] if metadata.get("repos") else metadata["taskWorkspacePath"]
     session = tmux_session_name(metadata["taskRef"])
     fallback = [f"cd {first_repo}"]
-    if prompt:
-        latest = metadata.get("tmux", {}).get("prompts", [])[-1]
-        fallback.append(f"{pi_bin} @{latest['promptArtifact']}")
+    if launch_pi:
+        fallback.append(pi_bin)
     if not tmux_available:
         return {"enabled": True, "available": False, "sessionName": session, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": metadata.get("tmux", {}).get("prompts", []), "launch": {"status": "unavailable", "cwd": first_repo, "updatedAt": now(), "diagnostics": ["tmux binary not found"], "fallbackCommands": fallback}}
 
     has = run(["tmux", "has-session", "-t", session], allow_failure=True, timeout=5)
     created = has.returncode != 0
     if created:
-        if launch_pi and pi_available and prompt:
-            latest = metadata.get("tmux", {}).get("prompts", [])[-1]
-            cmd = f"exec {shlex_quote(pi_bin)} @{shlex_quote(latest['promptArtifact'])}"
-        elif launch_pi and pi_available:
+        if launch_pi and pi_available:
             cmd = f"exec {shlex_quote(pi_bin)}"
         else:
             cmd = "exec ${SHELL:-bash}"
         run(["tmux", "new-session", "-d", "-s", session, "-c", first_repo, cmd], allow_failure=False, timeout=10)
-    send_result = None
-    send_failed = False
-    if not created and prompt:
-        latest = metadata.get("tmux", {}).get("prompts", [])[-1]
-        send_result = run(["tmux", "send-keys", "-t", session, f"@{latest['promptArtifact']}", "Enter"], allow_failure=True, timeout=5)
-        send_failed = send_result.returncode != 0
     prompts = metadata.get("tmux", {}).get("prompts", [])
     diagnostics = [] if pi_available or not launch_pi else [f"{pi_bin} binary not found; tmux shell opened"]
-    if send_result is not None and send_result.returncode != 0:
-        diagnostics.append(send_result.stderr or send_result.stdout or f"tmux send-keys exit {send_result.returncode}")
-    if prompt and prompts:
-        prompts[-1] = prompts[-1] | ({"status": "sent", "deliveryState": "sent", "deliveryMethod": "initial-cli" if created else "tmux-reuse", "sentAt": now(), "fallbackCommands": fallback} if not send_failed else {"status": "failed", "deliveryState": "manual-action-required", "deliveryMethod": "manual", "sentAt": None, "diagnostics": diagnostics, "fallbackCommands": fallback})
     return {"enabled": True, "available": True, "sessionName": session, "created": created, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": prompts, "launch": {"enabled": True, "requested": True, "status": "launched" if created else "reused", "launchPi": launch_pi, "cwd": first_repo, "tmuxSessionName": session, "tmuxCreated": created, "updatedAt": now(), "fallbackCommands": fallback, "diagnostics": diagnostics}}
 
 

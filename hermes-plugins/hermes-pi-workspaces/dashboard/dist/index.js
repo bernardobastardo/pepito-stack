@@ -192,31 +192,199 @@
     );
   }
 
+  const RESPONSE_ONLY_CONFIG_FIELDS = { diagnostics: true, configDiagnostics: true, config_diagnostics: true };
+
+  function cleanStringArray(value) {
+    const values = Array.isArray(value) ? value : String(value || "").split(/[\n,]/);
+    return values.map(function (item) { return String(item || "").trim(); }).filter(Boolean);
+  }
+
+  function deepClone(value) {
+    return value && typeof value === "object" ? JSON.parse(JSON.stringify(value)) : value;
+  }
+
+  function getPath(source, path) {
+    return String(path || "").split(".").reduce(function (current, part) {
+      return current && typeof current === "object" ? current[part] : undefined;
+    }, source);
+  }
+
+  function setPath(target, path, value) {
+    const parts = String(path || "").split(".").filter(Boolean);
+    let current = target;
+    parts.forEach(function (part, idx) {
+      if (idx === parts.length - 1) {
+        current[part] = value;
+      } else {
+        current[part] = current[part] && typeof current[part] === "object" && !Array.isArray(current[part]) ? current[part] : {};
+        current = current[part];
+      }
+    });
+    return target;
+  }
+
+  function editorFields(editor) {
+    const sections = editor && Array.isArray(editor.sections) ? editor.sections : [];
+    return sections.reduce(function (fields, section) {
+      return fields.concat(Array.isArray(section.fields) ? section.fields : []);
+    }, []);
+  }
+
+  function stripResponseOnly(value) {
+    if (Array.isArray(value)) return value.map(stripResponseOnly);
+    if (!value || typeof value !== "object") return value;
+    return Object.keys(value).reduce(function (result, key) {
+      if (!RESPONSE_ONLY_CONFIG_FIELDS[key]) result[key] = stripResponseOnly(value[key]);
+      return result;
+    }, {});
+  }
+
+  function projectRootsText(value) {
+    return Array.isArray(value) ? value.join("\n") : String(value || "");
+  }
+
+  function editableConfigFromBackend(config, editor) {
+    const source = deepClone(config || (editor && editor.defaults) || {});
+    if (source && Object.prototype.hasOwnProperty.call(source, "projectRoots")) {
+      source.projectRoots = projectRootsText(source.projectRoots);
+    }
+    return source || {};
+  }
+
+  function sanitizedEditableConfig(input, editor) {
+    const fields = editorFields(editor);
+    if (!fields.length) {
+      const fallback = stripResponseOnly(deepClone(input || {}));
+      fallback.projectRoots = cleanStringArray(fallback.projectRoots);
+      return fallback;
+    }
+    return fields.reduce(function (result, field) {
+      const path = field.path;
+      let value = getPath(input, path);
+      if (path === "projectRoots") value = cleanStringArray(value);
+      if (field.control === "number" && value !== "" && value !== undefined && value !== null) value = Number(value);
+      if (field.blankAsNull && String(value || "").trim() === "") value = null;
+      if (field.omitWhenBlank && String(value || "").trim() === "") return result;
+      setPath(result, path, value);
+      return result;
+    }, {});
+  }
+
+  function validateEditorScope(scope, cwd) {
+    const errors = [];
+    if (!scope) errors.push("Choose user or project scope before validating or saving.");
+    if (scope === "project" && !String(cwd || "").trim()) errors.push("Project scope requires a cwd.");
+    return errors;
+  }
+
+  function FieldLabel(props) {
+    return h("span", { className: "text-xs uppercase tracking-wide text-muted-foreground" }, props.children);
+  }
+
+  function TextField(props) {
+    return h("label", { className: "space-y-1 text-sm" },
+      h(FieldLabel, null, props.label),
+      h("input", { className: "w-full rounded-md border border-input bg-background px-3 py-2", value: props.value == null ? "" : props.value, placeholder: props.placeholder || "", onChange: function (event) { props.onChange(event.target.value); } }),
+      props.help ? h("p", { className: "text-xs text-muted-foreground" }, props.help) : null
+    );
+  }
+
+  function NumberField(props) {
+    return h("label", { className: "space-y-1 text-sm" },
+      h(FieldLabel, null, props.label),
+      h("input", { type: "number", min: props.min, className: "w-full rounded-md border border-input bg-background px-3 py-2", value: props.value, placeholder: props.placeholder || "", onChange: function (event) { props.onChange(event.target.value === "" ? "" : Number(event.target.value)); } })
+    );
+  }
+
+  function CheckboxField(props) {
+    return h("label", { className: "flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm" },
+      h("input", { type: "checkbox", checked: Boolean(props.checked), onChange: function (event) { props.onChange(event.target.checked); } }),
+      h("span", null, props.label)
+    );
+  }
+
+  function ConfigSection(props) {
+    return h("div", { className: "space-y-3 rounded-lg border border-border p-3" },
+      h("div", null,
+        h("div", { className: "font-medium" }, props.title),
+        props.description ? h("p", { className: "text-xs text-muted-foreground" }, props.description) : null
+      ),
+      props.children
+    );
+  }
+
   function ConfigEditor(props) {
+    const editor = props.editor || {};
+    const config = props.config || {};
+    const preview = JSON.stringify(sanitizedEditableConfig(config, editor), null, 2);
+    function updatePath(path, value) {
+      const next = deepClone(config || {});
+      setPath(next, path, value);
+      props.onChange(next);
+    }
+    function renderField(field) {
+      const path = field.path;
+      const value = getPath(config, path);
+      if (field.control === "checkbox") {
+        return h(CheckboxField, { key: path, label: field.label, checked: value === true, onChange: function (next) { updatePath(path, next); } });
+      }
+      if (field.control === "select") {
+        return h("label", { key: path, className: "space-y-1 text-sm" },
+          h(FieldLabel, null, field.label),
+          h("select", { className: "w-full rounded-md border border-input bg-background px-3 py-2", value: value == null ? "" : value, onChange: function (event) { updatePath(path, event.target.value); } },
+            (field.options || []).map(function (option) {
+              return h("option", { key: option.value, value: option.value }, option.label || option.value);
+            })
+          )
+        );
+      }
+      if (field.control === "textarea") {
+        return h("label", { key: path, className: "space-y-1 text-sm" },
+          h(FieldLabel, null, field.label),
+          h("textarea", { rows: field.rows || 4, className: "min-h-32 w-full rounded-md border border-input bg-background p-3 font-mono text-xs", value: path === "projectRoots" ? projectRootsText(value) : (value == null ? "" : value), placeholder: field.placeholder || "", onChange: function (event) { updatePath(path, event.target.value); }, spellCheck: false }),
+          field.help ? h("p", { className: "text-xs text-muted-foreground" }, field.help) : null
+        );
+      }
+      if (field.control === "number") {
+        return h(NumberField, { key: path, label: field.label, value: value == null ? "" : value, min: field.min, placeholder: field.placeholder || "", onChange: function (next) { updatePath(path, next); } });
+      }
+      return h(TextField, { key: path, label: field.label, value: value == null ? "" : value, placeholder: field.placeholder || "", help: field.help, onChange: function (next) { updatePath(path, next); } });
+    }
+    function renderSection(section, sectionIndex) {
+      const fields = Array.isArray(section.fields) ? section.fields : [];
+      const primary = fields.filter(function (field) { return field.control !== "checkbox" && field.control !== "textarea"; });
+      const textareas = fields.filter(function (field) { return field.control === "textarea"; });
+      const checks = fields.filter(function (field) { return field.control === "checkbox"; });
+      return h(ConfigSection, { key: section.title || sectionIndex, title: section.title || "Config", description: section.description || "" },
+        primary.length ? h("div", { className: "grid gap-3 md:grid-cols-2" }, primary.map(renderField)) : null,
+        textareas.map(renderField),
+        checks.length ? h("div", { className: "grid gap-2 md:grid-cols-2" }, checks.map(renderField)) : null
+      );
+    }
     return h(Card, null,
       h(CardHeader, null, h(CardTitle, null, "Config edit")),
-      h(CardContent, { className: "space-y-3" },
-        h("p", { className: "text-sm text-muted-foreground" }, "Edit shared Hermes Pi Workspaces config JSON. Select the save scope explicitly before validating or saving."),
+      h(CardContent, { className: "space-y-4" },
+        h("p", { className: "text-sm text-muted-foreground" }, "Edit Hermes Pi Workspaces settings with backend-provided fields. Backend validation is the source of truth; diagnostics are read-only and stripped from the saved payload."),
         h("div", { className: "grid gap-3 md:grid-cols-2" },
           h("label", { className: "space-y-1 text-sm" },
-            h("span", { className: "text-xs uppercase tracking-wide text-muted-foreground" }, "Save scope"),
+            h(FieldLabel, null, "Save scope"),
             h("select", { className: "w-full rounded-md border border-input bg-background px-3 py-2", value: props.scope, onChange: function (event) { props.onScope(event.target.value); } },
               h("option", { value: "" }, "Choose scope…"),
               h("option", { value: "user" }, "User"),
               h("option", { value: "project" }, "Project")
             )
           ),
-          h("label", { className: "space-y-1 text-sm" },
-            h("span", { className: "text-xs uppercase tracking-wide text-muted-foreground" }, "Project cwd"),
-            h("input", { className: "w-full rounded-md border border-input bg-background px-3 py-2", value: props.cwd, placeholder: "Required for project scope", onChange: function (event) { props.onCwd(event.target.value); } })
-          )
+          h(TextField, { label: "Project cwd", value: props.cwd, placeholder: "Required for project scope", onChange: props.onCwd })
         ),
-        h("textarea", {
-          className: "min-h-56 w-full rounded-md border border-input bg-background p-3 font-mono text-xs",
-          value: props.value,
-          onChange: function (event) { props.onChange(event.target.value); },
-          spellCheck: false
-        }),
+        props.errors && props.errors.length ? h("div", { className: "rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300" },
+          h("div", { className: "font-medium" }, "Fix these config errors"),
+          h("ul", { className: "mt-2 list-disc space-y-1 pl-4" }, props.errors.map(function (err, idx) { return h("li", { key: idx }, err); }))
+        ) : null,
+        (editor.sections || []).map(renderSection),
+        h("details", { className: "rounded-lg border border-border p-3" },
+          h("summary", { className: "cursor-pointer text-sm font-medium" }, "Sanitized JSON payload preview"),
+          h("textarea", { className: "mt-3 min-h-48 w-full rounded-md border border-input bg-background p-3 font-mono text-xs", value: preview, readOnly: true, spellCheck: false })
+        ),
         h("div", { className: "flex flex-wrap gap-2" },
           h(Button, { type: "button", variant: "outline", onClick: props.onValidate, disabled: props.busy || !props.canWrite }, "Validate"),
           h(Button, { type: "button", onClick: props.onSave, disabled: props.busy || !props.canWrite }, "Save")
@@ -231,9 +399,15 @@
     const stateTuple = useState(initial);
     const data = stateTuple[0];
     const setData = stateTuple[1];
-    const configTextTuple = useState("");
-    const configText = configTextTuple[0];
-    const setConfigText = configTextTuple[1];
+    const configDraftTuple = useState({});
+    const configDraft = configDraftTuple[0];
+    const setConfigDraft = configDraftTuple[1];
+    const configEditorTuple = useState({ sections: [], defaults: {} });
+    const configEditor = configEditorTuple[0];
+    const setConfigEditor = configEditorTuple[1];
+    const editorErrorsTuple = useState([]);
+    const editorErrors = editorErrorsTuple[0];
+    const setEditorErrors = editorErrorsTuple[1];
     const busyTuple = useState(false);
     const busy = busyTuple[0];
     const setBusy = busyTuple[1];
@@ -261,9 +435,12 @@
         .then(function (responses) {
           const status = responses[0] && responses[0].data ? responses[0].data : initial;
           const cfg = responses[1] && responses[1].data ? responses[1].data : {};
+          const editor = cfg.editor || { sections: [], defaults: {} };
           const payload = Object.assign({}, status, { config: cfg.config || status.config, configDiagnostics: cfg.diagnostics || status.configDiagnostics || [] });
           setData(payload);
-          setConfigText(JSON.stringify(payload.config || {}, null, 2));
+          setConfigEditor(editor);
+          setConfigDraft(editableConfigFromBackend(payload.config || {}, editor));
+          setEditorErrors([]);
           setSettingsPath(cfg.settingsPath || "");
           setMessage("Loaded " + ((payload.items || []).length) + " workspace(s).");
         })
@@ -278,10 +455,10 @@
     }, [data.configDiagnostics]);
 
     function configBody() {
-      if (!saveScope) throw new Error("Choose user or project scope before validating or saving.");
-      if (saveScope === "project" && !saveCwd.trim()) throw new Error("Project scope requires a cwd.");
-      const config = JSON.parse(configText || "{}");
-      return { scope: saveScope, cwd: saveCwd || undefined, config: config };
+      const errors = validateEditorScope(saveScope, saveCwd);
+      setEditorErrors(errors);
+      if (errors.length) throw new Error(errors[0]);
+      return { scope: saveScope, cwd: saveCwd || undefined, config: sanitizedEditableConfig(configDraft, configEditor) };
     }
 
     function validateConfig() {
@@ -351,7 +528,7 @@
         })))
       ) : null,
       h(WorkspaceList, { items: data.items || [], counts: data.counts || {}, prompts: prompts, onPrompt: setPrompt, onAction: runAction, busy: busy }),
-      h(ConfigEditor, { value: configText, onChange: setConfigText, scope: saveScope, onScope: setSaveScope, cwd: saveCwd, onCwd: setSaveCwd, canWrite: Boolean(saveScope && (saveScope !== "project" || saveCwd.trim())), onValidate: validateConfig, onSave: saveConfig, busy: busy, message: message })
+      h(ConfigEditor, { config: configDraft, editor: configEditor, onChange: setConfigDraft, errors: editorErrors, scope: saveScope, onScope: setSaveScope, cwd: saveCwd, onCwd: setSaveCwd, canWrite: Boolean(saveScope && (saveScope !== "project" || saveCwd.trim())), onValidate: validateConfig, onSave: saveConfig, busy: busy, message: message })
     );
   }
 

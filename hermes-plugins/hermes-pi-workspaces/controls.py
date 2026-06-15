@@ -11,6 +11,33 @@ from .transports import TransportRouter, apply_outcome_to_prompt
 from . import workspace_manager as wm
 
 
+def deliver_prompt(task_path: Path, metadata: dict[str, Any], prompt: str, kind: str, config: Any) -> dict[str, Any]:
+    entry = wm.record_prompt(metadata, prompt, kind)
+    metadata.setdefault("tmux", {}).setdefault("prompts", []).append(entry)
+    snapshot = build_snapshot(task_path, metadata, config).to_dict()
+    outcome = TransportRouter(config).send(metadata, prompt, kind, snapshot=snapshot)
+    apply_outcome_to_prompt(entry, outcome)
+    wm.write_history_event(task_path, {"type": "control", "action": kind, "prompt": entry, "transport": outcome.to_dict()})
+    metadata["lastControl"] = {"action": kind, "status": outcome.status, "transport": outcome.method, "degraded": outcome.degraded, "updatedAt": wm.now()}
+    metadata["updatedAt"] = wm.now()
+    wm.write_metadata(metadata)
+    updated = build_snapshot(task_path, metadata, config).to_dict()
+    return {
+        "success": outcome.status not in {"failed", "unavailable"},
+        "data": {
+            "action": kind,
+            "status": outcome.status,
+            "transport": outcome.method,
+            "degraded": outcome.degraded,
+            "confirmed": outcome.confirmed,
+            "prompt": entry,
+            "snapshot": updated,
+            "diagnostics": outcome.diagnostics,
+        },
+        "summary": f"{kind} {outcome.status} for {metadata.get('taskRef')}",
+    }
+
+
 class WorkspaceControlService:
     def __init__(self, args: dict[str, Any] | None = None) -> None:
         self.args = dict(args or {})
@@ -34,30 +61,7 @@ class WorkspaceControlService:
             snapshot = build_snapshot(task_path, metadata, self.config).to_dict()
             if snapshot.get("taskState") not in {"running", "thinking", "waiting"}:
                 return self._action_result("steer", "unavailable", metadata, reason="steer requires an active task")
-        entry = wm.write_prompt(task_path, metadata, prompt, kind)
-        metadata.setdefault("tmux", {}).setdefault("prompts", []).append(entry)
-        snapshot = build_snapshot(task_path, metadata, self.config).to_dict()
-        outcome = TransportRouter(self.config).send(metadata, entry["promptArtifact"], kind, snapshot=snapshot)
-        apply_outcome_to_prompt(entry, outcome)
-        wm.write_history_event(task_path, {"type": "control", "action": kind, "prompt": entry, "transport": outcome.to_dict()})
-        metadata["lastControl"] = {"action": kind, "status": outcome.status, "transport": outcome.method, "degraded": outcome.degraded, "updatedAt": wm.now()}
-        metadata["updatedAt"] = wm.now()
-        wm.write_metadata(metadata)
-        updated = build_snapshot(task_path, metadata, self.config).to_dict()
-        return {
-            "success": outcome.status not in {"failed", "unavailable"},
-            "data": {
-                "action": kind,
-                "status": outcome.status,
-                "transport": outcome.method,
-                "degraded": outcome.degraded,
-                "confirmed": outcome.confirmed,
-                "prompt": entry,
-                "snapshot": updated,
-                "diagnostics": outcome.diagnostics,
-            },
-            "summary": f"{kind} {outcome.status} for {metadata.get('taskRef')}",
-        }
+        return deliver_prompt(task_path, metadata, prompt, kind, self.config)
 
     def abort(self, task_id: str) -> dict[str, Any]:
         task_path, metadata = self._load(task_id)

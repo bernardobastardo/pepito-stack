@@ -39,7 +39,7 @@ Hermes owns:
 - repo discovery/selection
 - branch/worktree creation/reuse
 - workspace metadata
-- prompt artifacts
+- inline prompt records and bridge-first prompt delivery
 - optional tmux launch/stop
 
 Pi owns:

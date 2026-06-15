@@ -8,9 +8,9 @@ This version replaces the old assumption that a Pi-side `pi-workspace` CLI or Pi
 Hermes plugin
   -> discover / select git repos
   -> create/reuse task branch + git worktree
-  -> write workspace metadata and prompt artifacts
+  -> write workspace metadata and inline prompt records
   -> optionally open tmux and launch `pi`
-  -> prefer pi-bridge for interactive delivery
+  -> wait for pi-session-bridge registration and prefer pi-bridge for prompt delivery
   -> expose explicit degraded/manual fallback when bridge is unavailable
   -> rebuild dashboard state from durable metadata plus runtime probes
   -> expose state/send/steer/abort/history/result/stop/clean/dashboard tools
@@ -45,16 +45,17 @@ Toolset: `pi_workspaces`
 
 Owned by this Hermes plugin:
 
-- project/repo discovery from `project_roots` and `pepito.toml`
+- project/repo discovery from configured `project_roots`/`projectRoots` and `pepito.toml`
+- internal `pepito.toml` parsing and deterministic project matching without AI skill steps
 - explicit repo path handling via `repos`
 - workspace root resolution
 - task id / branch naming, using Hermes Kanban ids unchanged (`t_eef5f6f7`, etc.)
 - git branch creation/reuse
 - git worktree creation/reuse
 - `.pepito-workspace.yaml` metadata
-- prompt artifacts under `.pepito/prompts/`
+- inline prompt records in workspace metadata/history, with explicit `.pepito/prompts/` files only for debug/audit callers
 - tmux session creation/reuse/stop when requested
-- optional `pi` launch inside the created workspace
+- optional `pi` launch inside the created workspace; `pi-bridge` is only a control client after the Pi session registers through `pi-session-bridge`
 
 Not owned by Pi anymore:
 
@@ -63,7 +64,7 @@ Not owned by Pi anymore:
 - authoritative metadata for workspaces
 - mapping Hermes Kanban task ids to workspace ids
 
-Pi remains the runtime process that can be launched inside the Hermes-created workspace. The Pi workspace extension is deprecated as a primary owner and is kept only as reference, compatibility evidence, or fallback documentation during the migration window.
+Pi remains the runtime process that can be launched inside the Hermes-created workspace. The Pi workspace extension is deprecated as a primary owner and is kept only as reference, compatibility evidence, or fallback documentation during the migration window. Legacy AI skills such as `pi-hermes-vstack-integration` are not part of this workspace launch path; callers should invoke `pi_workspace_create`/`pi_workspace_create_for_kanban` with parameters and let the tool perform discovery, branch/worktree setup, tmux creation, and Pi launch.
 
 ## Create examples
 
@@ -112,11 +113,7 @@ Metadata is written as JSON-compatible YAML at:
 <workspace_root>/<task_id>/.pepito-workspace.yaml
 ```
 
-Prompt artifacts are written at:
-
-```text
-<workspace_root>/<task_id>/.pepito/prompts/*.md
-```
+Prompt text is stored inline in metadata/history for normal tool sends and is delivered through `pi-bridge` after the Pi session registers through `pi-session-bridge`. Explicit `.pepito/prompts/*.md` artifacts are reserved for debug/audit callers and are not the default prompt transport.
 
 A Pi agent may write a result for `pi_workspace_result` at:
 
@@ -166,7 +163,7 @@ Example project-scoped discovery config:
 }
 ```
 
-Repo discovery scans `projectRoots` up to `maxDiscoveryDepth`, looks for git repositories with `pepito.toml`, and matches `[project].key` against `projectKey`/`project_key` passed to create/list operations.
+Repo discovery scans `projectRoots` up to `maxDiscoveryDepth`, looks for git repositories with `pepito.toml`, and parses each file inside the tool. Create operations match `projectKey`/`project_key` case-insensitively against `[project].key`. If no key match exists, create operations fall back to case-insensitive `[project].name` matching. Ambiguous name fallback returns a clear validation error instead of picking a repository arbitrarily.
 
 Canonical keys:
 
@@ -187,9 +184,9 @@ Compatibility aliases such as `workspace_root`, `project_roots`, `reuse`, `tmux`
 
 ## Runtime control and fallback semantics
 
-Interactive controls (`send`, `follow-up`, `steer`) use pi-bridge first when configured and available. Bridge outcomes are reported as `sent`, `waiting-confirmation`, `failed`, or `unavailable` with diagnostics and correlation output when available.
+Interactive controls (`send`, `follow-up`, `steer`) use `pi-bridge` as a control client after the tmux session launches `pi` and the running Pi session appears in the `pi-session-bridge` registry/socket. Hermes polls `pi-bridge list --json`, targets the matching session by `--pid`, and sends inline JSON with `pi-bridge request --pid <pid> -`; prompts are not sent as `@file` arguments. Bridge outcomes are reported as `sent`, `waiting-confirmation`, `failed`, or `unavailable` with diagnostics and correlation output when available.
 
-If bridge delivery is unavailable, Hermes only uses degraded tmux fallback when `fallback.enabled=true`, `fallback.allowTmuxSendKeys=true`, and the tmux pane cwd is verified when `fallback.requireVerifiedCwd=true`. Otherwise Hermes writes a prompt artifact and returns `manual-action-required`; manual/artifact fallback never claims bridge acknowledgement.
+If bridge delivery is unavailable, Hermes only uses degraded tmux fallback when `fallback.enabled=true`, `fallback.allowTmuxSendKeys=true`, and the tmux pane cwd is verified when `fallback.requireVerifiedCwd=true`. Otherwise Hermes returns `manual-action-required`; manual fallback never claims bridge acknowledgement and does not make `.md` prompt files by default.
 
 `abort` is intentionally separate from `stop`. Semantic abort is unavailable until bridge/Pi exposes abort support. `stop` may kill the recorded tmux session and remains a destructive session action.
 
@@ -246,11 +243,11 @@ curl -s http://127.0.0.1:9119/api/dashboard/plugins | grep hermes-pi-workspaces
 Run from the repository root:
 
 ```bash
-python -m compileall -q hermes-plugins/hermes-pi-workspaces hermes-plugins/hermes-task-orchestrator
+python -m compileall -q hermes-plugins/hermes-pi-workspaces
 (cd hermes-plugins/hermes-pi-workspaces && python verify_plugin.py)
 node scripts/verify-vstack-migration.mjs
 ```
 
-`verify_plugin.py` simulates Hermes package loading, registers the tools against a fake context, creates a temporary git repo, creates Hermes-owned workspaces/worktrees, checks legacy `task_id` payload compatibility, state/history/dashboard/control behavior, malformed bridge-state handling, prompt artifacts, task-orchestrator adapters, and the Kanban task-id path.
+`verify_plugin.py` simulates Hermes package loading, registers the tools against a fake context, creates a temporary git repo, creates Hermes-owned workspaces/worktrees, checks legacy `task_id` payload compatibility, state/history/dashboard/control behavior, malformed bridge-state handling, inline bridge prompt delivery, optional task-orchestrator adapter loading when that package is present, and the Kanban task-id path.
 
 Additional manual validation evidence and the ownership-boundary checklist are in `docs/validation.md`.

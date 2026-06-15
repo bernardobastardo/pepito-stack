@@ -40,11 +40,11 @@ COMMON_CONFIG_PROPS = {
 COMMON_CREATE_PROPS = {
     "taskRef": TASK_ID,
     "task_id": TASK_ID,
-    "projectKey": {"type": "string", "description": "Canonical project key from pepito.toml [project].key; optional when repos are explicit."},
+    "projectKey": {"type": "string", "description": "Canonical project key from pepito.toml [project].key. Matching is case-insensitive; if no key matches, the tool falls back to [project].name. Optional when repos are explicit."},
     "project_key": {"type": "string", "description": "Compatibility alias for projectKey."},
     "repos": REPOS,
-    "prompt": {"type": "string", "description": "Initial prompt text for the workspace. Mutually exclusive with prompt_file."},
-    "prompt_file": {"type": "string", "description": "Path to an initial prompt file. Mutually exclusive with prompt."},
+    "prompt": {"type": "string", "description": "Initial prompt text for the workspace. Sent inline through bridge control after Pi session registration when launch is requested."},
+    "prompt_file": {"type": "string", "description": "Explicit debug/audit prompt source file to read into the inline prompt. Normal sends do not require or create .md prompt files."},
     "cwd": {"type": "string", "description": "Caller cwd/launch context, defaulting to HERMES_KANBAN_WORKSPACE in Kanban workers."},
     "requested_by": {"type": "string", "description": "External caller identity, e.g. hermes, hermes-kanban, jira."},
     "request_id": {"type": "string", "description": "Idempotency/correlation id for the external request."},
@@ -58,7 +58,7 @@ COMMON_CREATE_PROPS = {
 
 PI_WORKSPACE_CREATE = {
     "name": "pi_workspace_create",
-    "description": "Create/manage a Hermes-owned Pi workspace and optional tmux/Pi runtime. Pi workspace extension ownership is deprecated/reference-only.",
+    "description": "Deterministically resolve configured projectRoots, read pepito.toml internally, create/reuse worktrees and branches, and optionally create tmux/Pi runtime. AI callers should only call this tool; legacy skills/manual find/read/tmux steps are not part of this path.",
     "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS},
 }
 

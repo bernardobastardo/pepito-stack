@@ -129,9 +129,9 @@ const packages = existsSync(packagesDir)
 			.filter((entry) => statSync(join(packagesDir, entry)).isDirectory())
 			.sort()
 	: [];
-if (packages.join(",") !== "pepito-workspaces,pi-agent-selector,pi-agents-tmux,pi-runtimes") {
+if (packages.join(",") !== "pi-agent-selector,pi-agents-tmux,pi-runtimes") {
 	fail(
-		`expected exactly pepito-workspaces, pi-agent-selector, pi-agents-tmux, and pi-runtimes packages, found: ${packages.join(",")}`,
+		`expected exactly pi-agent-selector, pi-agents-tmux, and pi-runtimes packages, found: ${packages.join(",")}`,
 	);
 }
 
@@ -166,10 +166,6 @@ const tmuxPkg = assertJson(
 	join(root, "pi-extensions/pi-agents-tmux/package.json"),
 	["./extensions/subagent/index.ts"],
 );
-const workspacesPkg = assertJson(
-	join(root, "pi-extensions/pepito-workspaces/package.json"),
-	["./extensions/pepito-workspaces/index.ts"],
-);
 const selectorPkg = assertJson(
 	join(root, "pi-extensions/pi-agent-selector/package.json"),
 	["./extensions/agent-selector/index.ts"],
@@ -180,21 +176,13 @@ const runtimesPkg = assertJson(
 );
 if (tmuxPkg?.name !== "@vanillagreen/pi-agents-tmux")
 	fail("tmux package name must be @vanillagreen/pi-agents-tmux");
-if (workspacesPkg?.name !== "pepito-workspaces")
-	fail("workspaces package name must be pepito-workspaces");
 if (selectorPkg?.name !== "@vanillagreen/pi-agent-selector")
 	fail("selector package name must be @vanillagreen/pi-agent-selector");
 if (runtimesPkg?.name !== "pi-runtimes")
 	fail("runtimes package name must be pi-runtimes");
-if (!workspacesPkg?.dependencies?.yaml)
-	fail("pepito-workspaces must declare yaml dependency");
-
 for (const forbidden of [
 	"pi-extensions/pi-agents-tmux/extensions/pepito-ai.ts",
 	"pi-extensions/pi-agents-tmux/extensions/sdd-init.ts",
-	"pi-extensions/pepito-workspaces/extensions/pepito-ai.ts",
-	"pi-extensions/pepito-workspaces/extensions/sdd-init.ts",
-	"pi-extensions/pepito-workspaces/bin/pi-workspace.js",
 	"pi-extensions/pi-agents-tmux/bin/pi-workspace.js",
 ]) {
 	if (existsSync(join(root, forbidden)))
@@ -215,7 +203,6 @@ for (const file of allPackageFiles) {
 for (const required of [
 	"pi-extensions/pi-agents-tmux/extensions/subagent/index.ts",
 	"pi-extensions/pi-agent-selector/extensions/agent-selector/index.ts",
-	"pi-extensions/pepito-workspaces/extensions/shared/stacked-widget.ts",
 	"pi-extensions/pi-runtimes/extensions/pi-runtimes/index.ts",
 ]) {
 	if (!existsSync(join(root, required)))
@@ -224,7 +211,6 @@ for (const required of [
 
 checkRelativeImports(join(root, "pi-extensions/pi-agents-tmux"));
 checkRelativeImports(join(root, "pi-extensions/pi-agent-selector"));
-checkRelativeImports(join(root, "pi-extensions/pepito-workspaces"));
 checkRelativeImports(join(root, "pi-extensions/pi-runtimes"));
 
 if (errors.length) {
