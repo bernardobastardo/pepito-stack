@@ -10,6 +10,8 @@ NORMALIZED_RUNNING = "running"
 NORMALIZED_BLOCKED = "blocked"
 NORMALIZED_NEEDS_REVIEW = "needs-review"
 NORMALIZED_COMPLETED = "completed"
+NORMALIZED_MANUAL_ACTION = "manual-action-required"
+NORMALIZED_DEGRADED = "degraded"
 
 SUPPORTED_SOURCE = "hermes-kanban"
 SUPPORTED_WORKSPACE_PROVIDER = "pi-workspaces"
@@ -94,6 +96,10 @@ def empty_workspace(provider: str = SUPPORTED_WORKSPACE_PROVIDER) -> dict[str, A
         "workspace_path": None,
         "branch": None,
         "prompt_artifact": None,
+        "metadata_path": None,
+        "status": None,
+        "degraded": False,
+        "diagnostics": [],
     }
 
 
@@ -104,6 +110,11 @@ def empty_executor(name: str = SUPPORTED_EXECUTOR, *, status: str = "failed") ->
         "status": status,
         "pid": None,
         "url": None,
+        "session_state": None,
+        "task_state": None,
+        "degraded": False,
+        "manual_action_required": False,
+        "diagnostics": [],
     }
 
 

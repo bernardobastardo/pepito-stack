@@ -1,0 +1,14 @@
+{
+  "name": "hermes-pi-workspaces",
+  "label": "Pi Workspaces",
+  "description": "Hermes-owned Pi workspace status, runtime state, controls, and shared configuration.",
+  "icon": "Terminal",
+  "version": "0.2.0",
+  "tab": {
+    "path": "/pi-workspaces",
+    "position": "after:kanban"
+  },
+  "slots": [],
+  "entry": "dist/index.js",
+  "api": "plugin_api.py"
+}

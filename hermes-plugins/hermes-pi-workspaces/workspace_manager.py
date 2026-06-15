@@ -30,10 +30,11 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     yaml = None  # type: ignore[assignment]
 
+from .config import DEFAULT_WORKSPACE_ROOT, project_settings_path, resolve_config
+
 METADATA_FILE = ".pepito-workspace.yaml"
 METADATA_KIND = "pepito-workspace"
 METADATA_SCHEMA_VERSION = 1
-DEFAULT_WORKSPACE_ROOT = "~/pepito/workspaces"
 IGNORED_DIRS = {".git", "node_modules", ".pnpm-store", ".yarn", ".cache", "dist", "build", "coverage", "vendor"}
 MAX_OUTPUT_CHARS = 12000
 
@@ -105,61 +106,24 @@ def normalize_project_key(value: str | None) -> str:
     return normalize_slug((value or "default").lower(), "default")
 
 
+def validate_task_ref(value: str) -> str:
+    task_id = str(value or "").strip()
+    if not task_id:
+        raise WorkspaceValidationError("task_id is required")
+    if task_id in {".", ".."} or "/" in task_id or "\\" in task_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", task_id):
+        raise WorkspaceValidationError("task_id must be a slug without path separators")
+    return task_id
+
+
 def load_settings(args: dict[str, Any], require_project_roots: bool = False) -> dict[str, Any]:
-    def read_settings_file(path: Path) -> dict[str, Any]:
-        try:
-            parsed = json.loads(path.read_text(encoding="utf8"))
-        except Exception:
-            return {}
-        config = (((parsed.get("vstack") or {}).get("extensionManager") or {}).get("config") or {})
-        merged: dict[str, Any] = {}
-        for key in ("pepito-agent", "@pepito/pepito-workspaces", "pepito-workspaces"):
-            if isinstance(config.get(key), dict):
-                merged.update(config[key])
-        return merged
-
-    cwd = expand_path(args.get("cwd") or os.environ.get("HERMES_KANBAN_WORKSPACE") or os.getcwd())
-    pi_settings = expand_path(os.environ.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "settings.json"
-    project_settings = _project_settings_path(cwd)
-    merged: dict[str, Any] = {}
-    merged.update(read_settings_file(pi_settings))
-    merged.update(read_settings_file(project_settings))
-    merged.update({k: v for k, v in args.items() if v is not None})
-
-    workspace_root = expand_path(str(merged.get("workspace_root") or merged.get("workspaceRoot") or DEFAULT_WORKSPACE_ROOT))
-    roots_raw = merged.get("project_roots") or merged.get("projectRoots") or []
-    if isinstance(roots_raw, str):
-        roots = [roots_raw]
-    elif isinstance(roots_raw, list):
-        roots = [x for x in roots_raw if isinstance(x, str) and x.strip()]
-    else:
-        roots = []
-    project_roots = [expand_path(x) for x in roots]
-    if require_project_roots and not project_roots and not merged.get("repos"):
-        raise WorkspaceValidationError("project_roots/projectRoots must contain at least one directory when repos are not passed")
-
-    return {
-        "enabled": bool(merged.get("workspacesEnabled", merged.get("enabled", True))),
-        "workspace_root": workspace_root,
-        "project_roots": project_roots,
-        "reuse_existing": bool(merged.get("reuse", merged.get("reuseExisting", True))),
-        "tmux_enabled": bool(merged.get("tmux", merged.get("tmuxEnabled", True))),
-        "launch_pi": bool(merged.get("launch_pi", merged.get("launchPi", False))),
-        "pi_bin": str(merged.get("pi_bin") or merged.get("piBin") or os.environ.get("PI_BIN") or "pi"),
-        "max_depth": int(merged.get("max_depth", merged.get("maxDiscoveryDepth", 6))),
-        "command_timeout": int(merged.get("timeout", merged.get("commandTimeoutMs", 120000))) // 1000 if int(merged.get("timeout", merged.get("commandTimeoutMs", 120000))) > 1000 else int(merged.get("timeout", 120)),
-    }
+    try:
+        return resolve_config(args, require_project_roots=require_project_roots).to_legacy_settings()
+    except ValueError as exc:
+        raise WorkspaceValidationError(str(exc)) from exc
 
 
 def _project_settings_path(cwd: Path) -> Path:
-    current = cwd
-    while True:
-        candidate = current / ".pi" / "settings.json"
-        if candidate.exists() or (current / ".git").exists() or (current / ".pi").exists():
-            return candidate
-        if current.parent == current:
-            return cwd / ".pi" / "settings.json"
-        current = current.parent
+    return project_settings_path(cwd)
 
 
 def git_top_level(path: Path) -> Path | None:
@@ -287,6 +251,41 @@ def write_metadata(metadata: dict[str, Any]) -> Path:
     return target
 
 
+def pepito_dir(task_workspace: Path) -> Path:
+    target = task_workspace / ".pepito"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def history_path(task_workspace: Path) -> Path:
+    return pepito_dir(task_workspace) / "history.jsonl"
+
+
+def write_history_event(task_workspace: Path, event: dict[str, Any]) -> dict[str, Any]:
+    record = {"timestamp": now(), **json_safe(event)}
+    with history_path(task_workspace).open("a", encoding="utf8") as handle:
+        handle.write(json.dumps(record, sort_keys=True) + "\n")
+    return record
+
+
+def control_path(task_workspace: Path, control_id: str) -> Path:
+    target = pepito_dir(task_workspace) / "controls" / f"{control_id}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def write_control_record(task_workspace: Path, record: dict[str, Any]) -> dict[str, Any]:
+    control_id = str(record.get("id") or op_id())
+    enriched = {"id": control_id, "createdAt": now(), **json_safe(record)}
+    control_path(task_workspace, control_id).write_text(json.dumps(enriched, indent=2, sort_keys=True) + "\n", encoding="utf8")
+    write_history_event(task_workspace, {"type": "control", **enriched})
+    return enriched
+
+
+def result_path(task_workspace: Path) -> Path:
+    return pepito_dir(task_workspace) / "result.json"
+
+
 def json_safe(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): json_safe(v) for k, v in value.items()}
@@ -328,7 +327,15 @@ def read_metadata(task_workspace: Path) -> dict[str, Any]:
 
 
 def resolve_metadata(workspace_root: Path, task_id: str) -> tuple[Path, dict[str, Any]]:
-    exact = workspace_root / task_id
+    task_id = validate_task_ref(task_id)
+    root = workspace_root.resolve()
+    exact = (root / task_id).resolve()
+    try:
+        exact.relative_to(root)
+    except ValueError as exc:
+        raise WorkspaceValidationError("workspace path escapes workspaceRoot") from exc
+    if exact.parent != root:
+        raise WorkspaceValidationError("workspace task path must be a direct child of workspaceRoot")
     if metadata_path(exact).exists():
         return exact, read_metadata(exact)
     matches: list[tuple[Path, dict[str, Any]]] = []
@@ -371,22 +378,28 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
     if not settings["enabled"]:
         return {"success": False, "error": "workspaces are disabled"}
 
-    task_id = str(args.get("task_id") or args.get("task") or os.environ.get("HERMES_KANBAN_TASK") or f"task-{int(time.time())}")
-    task_ref = normalize_slug(task_id, "task")
+    task_source = args.get("task_id") or args.get("taskRef") or args.get("task") or os.environ.get("HERMES_KANBAN_TASK")
+    if task_source is None:
+        task_ref = validate_task_ref(normalize_slug(f"task-{int(time.time())}", "task"))
+    else:
+        task_ref = validate_task_ref(str(task_source))
     prompt = args.get("prompt")
     prompt_file = args.get("prompt_file")
     if prompt is None and prompt_file:
         prompt = Path(str(prompt_file)).read_text(encoding="utf8")
     project_key = normalize_project_key(args.get("project_key") or args.get("projectKey"))
     repos = repos_from_args(args, settings, project_key)
-    if args.get("project_key") is None and repos:
+    if args.get("project_key") is None and args.get("projectKey") is None and repos:
         project_key = repos[0].project_key
 
     workspace_root = settings["workspace_root"]
     workspace_root.mkdir(parents=True, exist_ok=True)
     task_workspace = workspace_root / task_ref
-    reuse = bool(args.get("reuse", settings["reuse_existing"]))
+    reuse = bool(args.get("reuse", args.get("reuseExisting", settings["reuse_existing"])))
     dry_run = bool(args.get("dry_run", args.get("dryRun", False)))
+    if reuse and not dry_run and metadata_path(task_workspace).exists():
+        existing = read_metadata(task_workspace)
+        return {"success": True, "summary": f"Workspace {task_ref} reused with {len(existing.get('repos', []))} repo(s).", "data": existing | {"metadataPath": str(metadata_path(task_workspace)), "reused": True}}
     base_branch_arg = args.get("base_branch") or args.get("baseBranch")
     urgent = bool(args.get("urgent", False))
     branch_base_kind = "explicit" if base_branch_arg else "urgent" if urgent else "default"
@@ -434,6 +447,12 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
         "branchBaseKind": branch_base_kind,
         "requestedBaseBranch": str(base_branch_arg) if base_branch_arg else None,
         "operation": {"id": operation, "dryRun": dry_run, "reuseExisting": reuse},
+        "configDiagnostics": settings.get("config_diagnostics", []),
+        "artifacts": {
+            "history": str(history_path(task_workspace)),
+            "result": str(result_path(task_workspace)),
+            "controls": str(pepito_dir(task_workspace) / "controls"),
+        },
         "repos": [],
         "tmux": {"enabled": False, "available": shutil.which("tmux") is not None, "fallbackCommands": [f"cd {item['worktreePath']}" for item in planned], "prompts": []},
     }
@@ -466,6 +485,7 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
     if prompt:
         prompt_entry = write_prompt(task_workspace, metadata, str(prompt), "initial")
         metadata["tmux"]["prompts"].append(prompt_entry)
+        write_history_event(task_workspace, {"type": "prompt", "kind": "initial", "prompt": prompt_entry})
 
     tmux_requested = bool(args.get("tmux", settings["tmux_enabled"]))
     launch_pi_requested = bool(args.get("launch_pi", args.get("launchPi", settings["launch_pi"])))
@@ -477,14 +497,15 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def write_prompt(task_workspace: Path, metadata: dict[str, Any], prompt: str, kind: str) -> dict[str, Any]:
-    prompts_dir = task_workspace / ".pepito" / "prompts"
+    prompts_dir = pepito_dir(task_workspace) / "prompts"
     prompts_dir.mkdir(parents=True, exist_ok=True)
     prompt_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
-    target = prompts_dir / f"{prompt_id}-{kind}.md"
+    safe_kind = normalize_slug(kind, "prompt")
+    target = prompts_dir / f"{prompt_id}-{safe_kind}.md"
     target.write_text(prompt, encoding="utf8")
     return {
         "id": prompt_id,
-        "kind": "follow-up" if kind != "initial" else "initial",
+        "kind": kind,
         "status": "written",
         "deliveryState": "none",
         "deliveryMethod": "artifact",
@@ -522,13 +543,19 @@ def launch_tmux(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: b
         else:
             cmd = "exec ${SHELL:-bash}"
         run(["tmux", "new-session", "-d", "-s", session, "-c", first_repo, cmd], allow_failure=False, timeout=10)
-    elif prompt:
+    send_result = None
+    send_failed = False
+    if not created and prompt:
         latest = metadata.get("tmux", {}).get("prompts", [])[-1]
-        run(["tmux", "send-keys", "-t", session, f"@{latest['promptArtifact']}", "Enter"], allow_failure=True, timeout=5)
+        send_result = run(["tmux", "send-keys", "-t", session, f"@{latest['promptArtifact']}", "Enter"], allow_failure=True, timeout=5)
+        send_failed = send_result.returncode != 0
     prompts = metadata.get("tmux", {}).get("prompts", [])
+    diagnostics = [] if pi_available or not launch_pi else [f"{pi_bin} binary not found; tmux shell opened"]
+    if send_result is not None and send_result.returncode != 0:
+        diagnostics.append(send_result.stderr or send_result.stdout or f"tmux send-keys exit {send_result.returncode}")
     if prompt and prompts:
-        prompts[-1] = prompts[-1] | {"status": "sent", "deliveryState": "sent", "deliveryMethod": "initial-cli" if created else "manual", "sentAt": now(), "fallbackCommands": fallback}
-    return {"enabled": True, "available": True, "sessionName": session, "created": created, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": prompts, "launch": {"enabled": True, "requested": True, "status": "launched" if created else "reused", "launchPi": launch_pi, "cwd": first_repo, "tmuxSessionName": session, "tmuxCreated": created, "updatedAt": now(), "fallbackCommands": fallback, "diagnostics": [] if pi_available or not launch_pi else [f"{pi_bin} binary not found; tmux shell opened"]}}
+        prompts[-1] = prompts[-1] | ({"status": "sent", "deliveryState": "sent", "deliveryMethod": "initial-cli" if created else "tmux-reuse", "sentAt": now(), "fallbackCommands": fallback} if not send_failed else {"status": "failed", "deliveryState": "manual-action-required", "deliveryMethod": "manual", "sentAt": None, "diagnostics": diagnostics, "fallbackCommands": fallback})
+    return {"enabled": True, "available": True, "sessionName": session, "created": created, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": prompts, "launch": {"enabled": True, "requested": True, "status": "launched" if created else "reused", "launchPi": launch_pi, "cwd": first_repo, "tmuxSessionName": session, "tmuxCreated": created, "updatedAt": now(), "fallbackCommands": fallback, "diagnostics": diagnostics}}
 
 
 def shlex_quote(value: str) -> str:
@@ -548,14 +575,15 @@ def list_workspaces(args: dict[str, Any]) -> dict[str, Any]:
                 continue
             try:
                 md = read_metadata(child)
-                if args.get("project_key") and md.get("projectKey") != normalize_project_key(args.get("project_key")):
+                project_filter = args.get("project_key") or args.get("projectKey")
+                if project_filter and md.get("projectKey") != normalize_project_key(project_filter):
                     continue
                 if args.get("status") and md.get("status") != args.get("status"):
                     continue
                 entries.append(md)
             except Exception as exc:
                 skipped.append({"path": str(child), "reason": str(exc)})
-    return {"success": True, "data": {"entries": entries, "skipped": skipped[:20], "workspaceRoot": str(root)}}
+    return {"success": True, "data": {"entries": entries, "skipped": skipped[:20], "workspaceRoot": str(root), "configDiagnostics": settings.get("config_diagnostics", [])}}
 
 
 def state_workspace(args: dict[str, Any]) -> dict[str, Any]:
@@ -565,50 +593,43 @@ def state_workspace(args: dict[str, Any]) -> dict[str, Any]:
     repos = []
     for repo in md.get("repos", []):
         repos.append({"repoId": repo.get("repoId"), "worktreeExists": Path(repo.get("worktreePath", "")).exists(), "branch": repo.get("branch")})
-    session = md.get("tmux", {}).get("sessionName")
-    tmux_alive = None
-    if session and shutil.which("tmux"):
-        tmux_alive = run(["tmux", "has-session", "-t", session], allow_failure=True, timeout=5).returncode == 0
-    return {"success": True, "data": {"metadata": md, "taskWorkspacePath": str(task_path), "taskWorkspaceExists": task_path.exists(), "repos": repos, "tmuxAlive": tmux_alive}}
+    from .runtime_state import build_snapshot
+    from .config import resolve_config
+
+    snapshot = build_snapshot(task_path, md, resolve_config(args)).to_dict()
+    return {"success": True, "data": {"metadata": md, "taskWorkspacePath": str(task_path), "taskWorkspaceExists": task_path.exists(), "repos": repos, "tmuxAlive": snapshot.get("tmux", {}).get("status") == "alive", "snapshot": snapshot}}
 
 
 def prompt_command(args: dict[str, Any], kind: str) -> dict[str, Any]:
-    settings = load_settings(args, require_project_roots=False)
-    task_path, md = resolve_metadata(settings["workspace_root"], require_task(args))
     prompt = str(args.get("prompt") or "").strip()
     if not prompt:
         raise WorkspaceValidationError("prompt is required")
-    entry = write_prompt(task_path, md, prompt, "follow-up")
-    prompts = md.setdefault("tmux", {}).setdefault("prompts", [])
-    prompts.append(entry)
-    session = md.get("tmux", {}).get("sessionName")
-    delivered = False
-    diagnostics = []
-    if session and shutil.which("tmux"):
-        result = run(["tmux", "send-keys", "-t", session, f"@{entry['promptArtifact']}", "Enter"], allow_failure=True, timeout=5)
-        delivered = result.returncode == 0
-        if not delivered:
-            diagnostics.append(result.stderr or result.stdout or f"tmux exit {result.returncode}")
-    elif args.get("allow_tmux_fallback") is True:
-        diagnostics.append("no tmux session recorded")
-    entry.update({"status": "sent" if delivered else "manual-fallback", "deliveryState": "sent" if delivered else "manual-action-required", "deliveryMethod": "manual", "sentAt": now() if delivered else None, "diagnostics": diagnostics, "fallbackCommands": [f"tmux send-keys -t {session} @{entry['promptArtifact']} Enter" if session else f"cd {task_path} && pi @{entry['promptArtifact']}"]})
-    md["updatedAt"] = now()
-    write_metadata(md)
-    return {"success": delivered or True, "data": {"prompt": entry, "delivered": delivered, "metadata": md}, "summary": f"{kind} prompt {'delivered' if delivered else 'written for manual delivery'} for {md['taskRef']}"}
+    from .controls import WorkspaceControlService
+
+    return WorkspaceControlService(args).send(require_task(args), prompt, kind=kind)
 
 
 def history_workspace(args: dict[str, Any]) -> dict[str, Any]:
     settings = load_settings(args, require_project_roots=False)
-    _, md = resolve_metadata(settings["workspace_root"], require_task(args))
+    task_path, md = resolve_metadata(settings["workspace_root"], require_task(args))
     prompts = md.get("tmux", {}).get("prompts", [])
-    limit = int(args.get("limit") or len(prompts) or 100)
-    return {"success": True, "data": {"taskRef": md.get("taskRef"), "prompts": prompts[-limit:]}}
+    events = []
+    path = history_path(task_path)
+    if path.exists():
+        for line in path.read_text(encoding="utf8").splitlines():
+            if line.strip():
+                try:
+                    events.append(json.loads(line))
+                except Exception:
+                    events.append({"raw": line})
+    limit = int(args.get("limit") or max(len(prompts), len(events)) or 100)
+    return {"success": True, "data": {"taskRef": md.get("taskRef"), "prompts": prompts[-limit:], "events": events[-limit:], "historyPath": str(path)}}
 
 
 def result_workspace(args: dict[str, Any]) -> dict[str, Any]:
     settings = load_settings(args, require_project_roots=False)
     task_path, md = resolve_metadata(settings["workspace_root"], require_task(args))
-    result_file = task_path / ".pepito" / "result.json"
+    result_file = result_path(task_path)
     result = None
     if result_file.exists():
         try:
@@ -626,8 +647,9 @@ def stop_workspace(args: dict[str, Any]) -> dict[str, Any]:
     if session and shutil.which("tmux"):
         stopped = run(["tmux", "kill-session", "-t", session], allow_failure=True, timeout=10).returncode == 0
     md.setdefault("tmux", {}).setdefault("launch", {})["status"] = "stopped" if stopped else "missing"
+    write_history_event(Path(md["taskWorkspacePath"]), {"type": "control", "action": "stop", "status": "stopped" if stopped else "missing", "sessionName": session})
     write_metadata(md)
-    return {"success": True, "data": {"taskRef": md.get("taskRef"), "sessionName": session, "stopped": stopped}}
+    return {"success": True, "data": {"taskRef": md.get("taskRef"), "sessionName": session, "stopped": stopped, "action": "stop"}}
 
 
 def clean_workspace(args: dict[str, Any]) -> dict[str, Any]:
@@ -657,4 +679,4 @@ def require_task(args: dict[str, Any]) -> str:
     task_id = args.get("task_id") or args.get("taskRef") or args.get("task")
     if not isinstance(task_id, str) or not task_id.strip():
         raise WorkspaceValidationError("task_id is required")
-    return task_id.strip()
+    return validate_task_ref(task_id)

@@ -6,6 +6,7 @@ history, result, stop, and cleanup. Pi is only the runtime launched inside an
 already-created Hermes workspace.
 """
 
+from . import compatibility, config, controls, dashboard_api, dashboard_model, runtime_state, transports, workspace_manager
 from .tools import TOOLS, check_available
 
 

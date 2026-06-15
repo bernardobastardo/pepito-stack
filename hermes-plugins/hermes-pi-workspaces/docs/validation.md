@@ -1,5 +1,7 @@
 # Validation notes
 
+Updated for Hermes-owned workspace control/dashboard migration on 2026-06-10.
+
 Validated from Hermes Kanban task `t_cc3f2ebf` on 2026-06-09.
 
 ## Environment checks
@@ -14,10 +16,12 @@ Validated from Hermes Kanban task `t_cc3f2ebf` on 2026-06-09.
 
 ## Automated smoke test
 
+Run from the repository root:
+
 ```bash
-cd /home/bernat/.hermes/plugins/hermes-pi-workspaces
-/home/bernat/.hermes/hermes-agent/venv/bin/python -m py_compile __init__.py schemas.py tools.py workspace_manager.py verify_plugin.py
-/home/bernat/.hermes/hermes-agent/venv/bin/python verify_plugin.py
+python -m compileall -q hermes-plugins/hermes-pi-workspaces hermes-plugins/hermes-task-orchestrator
+(cd hermes-plugins/hermes-pi-workspaces && python verify_plugin.py)
+node scripts/verify-vstack-migration.mjs
 ```
 
 Result:
@@ -25,6 +29,9 @@ Result:
 ```json
 {
   "registered_tools": [
+    "pi_workspace_config_get",
+    "pi_workspace_config_set",
+    "pi_workspace_config_validate",
     "pi_workspace_create",
     "pi_workspace_create_for_kanban",
     "pi_workspace_list",
@@ -32,16 +39,22 @@ Result:
     "pi_workspace_send",
     "pi_workspace_steer",
     "pi_workspace_follow_up",
+    "pi_workspace_abort",
     "pi_workspace_history",
     "pi_workspace_result",
     "pi_workspace_stop",
-    "pi_workspace_clean"
+    "pi_workspace_clean",
+    "pi_workspace_dashboard_list",
+    "pi_workspace_dashboard_detail",
+    "pi_workspace_dashboard_refresh",
+    "pi_workspace_dashboard_capabilities",
+    "pi_workspace_dashboard_action"
   ],
-  "native_workspace_smoke_test": "ok"
+  "native_workspace_verification": "ok"
 }
 ```
 
-`verify_plugin.py` loads the plugin with a fake Hermes context, verifies all tools register in the `pi_workspaces` toolset, creates a temporary git repo, creates Hermes-owned branches/worktrees, checks state/history, verifies legacy YAML metadata compatibility, and exercises the Kanban task-id path.
+`verify_plugin.py` loads the plugin with a fake Hermes context, verifies all tools register in the `pi_workspaces` toolset and `plugin.yaml`, verifies dashboard plugin assets (`dashboard/manifest.json`, `dashboard/dist/index.js`, `dashboard/plugin_api.py`) plus manifest/plugin name/version parity, runs Node VM smoke tests to prove the bundle registers and renders `hermes-pi-workspaces` controls from fixture capability maps, asserts dashboard plugin API route paths, creates a temporary git repo, creates Hermes-owned branches/worktrees, checks config get/validate/set persistence and source diagnostics, rejects unknown and reserved config fields inside explicit config payloads, verifies explicit validate/save scope requirements, verifies project-scoped list/action cwd propagation, verifies idempotent replay and durable history artifacts, exercises bridge/manual fallback outcomes, confirms unsupported abort remains unavailable, rebuilds dashboard projections/actions, verifies legacy YAML metadata compatibility, exercises the Kanban task-id path, and checks task-orchestrator provider/executor adapters call Hermes APIs instead of unavailable stubs.
 
 ## Manual Hermes tool validation
 
@@ -94,9 +107,30 @@ The plugin creates and manages:
 - git worktree under `<workspace_root>/<task_id>/<repo_id>`
 - `.pepito-workspace.yaml` metadata
 - `.pepito/prompts/*.md` prompt artifacts
-- optional tmux session only when `tmux=true` or `launch_pi=true`
+- optional tmux session only when `tmux=true`/`tmuxEnabled=true` or `launch_pi=true`/`launchPiDefault=true`
+- runtime snapshots from tmux/bridge/result evidence
+- pi-bridge-first control outcomes
+- explicit degraded/manual fallback outcomes
+- dashboard plugin manifest/API/bundle registration and route list
+- dashboard plugin Node VM registration and render smoke for available, unavailable, degraded, and prompt actions
+- read-only dashboard projections, capability-map-rendered action availability, and dashboard `maxItems`/`showInactive` settings
+- explicit config validate/save scope requirements, reserved-key rejection, project-scoped action cwd propagation, and unexpected error correlation logging
 
-No Pi-side `pi-workspace` CLI is involved in workspace creation. Pi remains only the optional runtime that may be launched inside the Hermes-created worktree.
+No Pi-side `pi-workspace` CLI is involved in workspace creation. Pi remains only the optional runtime that may be launched inside the Hermes-created worktree. The Pi workspace extension is reference/compatibility-only during migration.
+
+## Dashboard plugin diagnostics
+
+Read-only dashboard diagnostics used during review-fix validation:
+
+```bash
+hermes dashboard --status
+# Confirms whether a dashboard process is running.
+
+curl -s http://127.0.0.1:9119/api/dashboard/plugins
+# Public plugin list. If `hermes-pi-workspaces` is absent after adding `dashboard/manifest.json`, restart `hermes dashboard` or call authenticated `/api/dashboard/plugins/rescan` from an active dashboard session.
+```
+
+The rescan endpoint requires dashboard session auth and returned HTTP 401 when called without the session token. This is expected for an unauthenticated shell probe.
 
 ## Fixes applied during validation
 

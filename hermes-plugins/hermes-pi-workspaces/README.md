@@ -1,8 +1,8 @@
 # hermes-pi-workspaces
 
-Hermes plugin that owns Pi/vstack task workspace creation and management natively in Hermes.
+Hermes plugin that owns Pi/vstack task workspace creation, runtime control, dashboard projection, and migration compatibility natively in Hermes.
 
-This version replaces the old assumption that a Pi-side `pi-workspace` CLI owns workspaces. Pi can still be launched as the agent runtime, but Hermes owns the control plane:
+This version replaces the old assumption that a Pi-side `pi-workspace` CLI or Pi workspace extension owns workspaces. Pi can still be launched as the agent runtime, but Hermes owns the control plane:
 
 ```text
 Hermes plugin
@@ -10,13 +10,19 @@ Hermes plugin
   -> create/reuse task branch + git worktree
   -> write workspace metadata and prompt artifacts
   -> optionally open tmux and launch `pi`
-  -> expose state/send/steer/history/result/stop/clean tools
+  -> prefer pi-bridge for interactive delivery
+  -> expose explicit degraded/manual fallback when bridge is unavailable
+  -> rebuild dashboard state from durable metadata plus runtime probes
+  -> expose state/send/steer/abort/history/result/stop/clean/dashboard tools
 ```
 
 ## Tools
 
 Toolset: `pi_workspaces`
 
+- `pi_workspace_config_get`
+- `pi_workspace_config_set`
+- `pi_workspace_config_validate`
 - `pi_workspace_create`
 - `pi_workspace_create_for_kanban`
 - `pi_workspace_list`
@@ -24,10 +30,16 @@ Toolset: `pi_workspaces`
 - `pi_workspace_send`
 - `pi_workspace_steer`
 - `pi_workspace_follow_up`
+- `pi_workspace_abort`
 - `pi_workspace_history`
 - `pi_workspace_result`
 - `pi_workspace_stop`
 - `pi_workspace_clean`
+- `pi_workspace_dashboard_list`
+- `pi_workspace_dashboard_detail`
+- `pi_workspace_dashboard_refresh`
+- `pi_workspace_dashboard_capabilities`
+- `pi_workspace_dashboard_action`
 
 ## Workspace ownership boundary
 
@@ -51,7 +63,7 @@ Not owned by Pi anymore:
 - authoritative metadata for workspaces
 - mapping Hermes Kanban task ids to workspace ids
 
-Pi remains the runtime process that can be launched inside the Hermes-created workspace.
+Pi remains the runtime process that can be launched inside the Hermes-created workspace. The Pi workspace extension is deprecated as a primary owner and is kept only as reference, compatibility evidence, or fallback documentation during the migration window.
 
 ## Create examples
 
@@ -114,19 +126,92 @@ A Pi agent may write a result for `pi_workspace_result` at:
 
 ## Configuration
 
-Accepted arguments override settings. The plugin also reads Pi/vstack-style settings from:
+Slash/tool input and dashboard settings resolve through the shared `WorkspaceConfig` schema in `config.py`. Precedence is deterministic:
+
+```text
+explicit slash/tool args > dashboard_settings > nearest project .pi/settings.json > user settings.json > defaults
+```
+
+The plugin reads Pi/vstack-style settings from:
 
 - `$PI_CODING_AGENT_DIR/settings.json` (default `~/.pi/agent/settings.json`)
 - nearest project `.pi/settings.json`
 
-Useful keys / env vars:
+Dashboard and slash-compatible config tools expose the same schema:
 
-- `workspace_root` / `workspaceRoot`: default `~/pepito/workspaces`
-- `project_roots` / `projectRoots`: roots for repo discovery
-- `reuse` / `reuseExisting`: default `true`
-- `tmux` / `tmuxEnabled`: default `true`
-- `launch_pi` / `launchPi`: default `false` unless an initial prompt asks for a launch
-- `pi_bin` / `PI_BIN`: default `pi`
+- `pi_workspace_config_get` returns effective config, source diagnostics, target settings path, and storage format.
+- `pi_workspace_config_validate` validates a payload without persisting it.
+- `pi_workspace_config_set` persists canonical settings to user scope or nearest project `.pi/settings.json` with `scope="project"` and `cwd`.
+
+Config writes preserve unrelated settings and persist canonical values under:
+
+```text
+vstack.extensionManager.config["hermes-pi-workspaces"]
+```
+
+Example project-scoped discovery config:
+
+```json
+{
+  "scope": "project",
+  "cwd": "/home/bernat/personal/pepito-stack",
+  "config": {
+    "workspaceRoot": "~/pepito/workspaces",
+    "projectRoots": ["/home/bernat/personal"],
+    "maxDiscoveryDepth": 4,
+    "dashboard": { "enabled": true, "showInactive": true, "refreshRuntime": true, "maxItems": 50 },
+    "bridge": { "enabled": true, "bin": "pi-bridge", "discoveryTimeoutMs": 2000 },
+    "fallback": { "enabled": true, "allowTmuxSendKeys": false, "requireVerifiedCwd": true }
+  }
+}
+```
+
+Repo discovery scans `projectRoots` up to `maxDiscoveryDepth`, looks for git repositories with `pepito.toml`, and matches `[project].key` against `projectKey`/`project_key` passed to create/list operations.
+
+Canonical keys:
+
+- `workspaceRoot`: default `~/pepito/workspaces`
+- `projectRoots`: roots for repo discovery
+- `reuseExisting`: default `true`
+- `tmuxEnabled`: default `true`
+- `launchPiDefault`: default `false`
+- `piBin` / `PI_BIN`: default `pi`
+- `commandTimeoutMs`: default `120000`
+- `maxDiscoveryDepth`: default `6`
+- `dashboard.enabled`, `dashboard.showInactive`, `dashboard.refreshRuntime`, etc.
+- `bridge.enabled`, `bridge.bin`, `bridge.discoveryTimeoutMs`, `bridge.requireAckForInteractiveControls`
+- `fallback.enabled`, `fallback.allowTmuxSendKeys`, `fallback.requireVerifiedCwd`, `fallback.labelDegradedControls`
+- `compatibility.readLegacyMetadata`, `compatibility.deprecationWarnings`, `compatibility.compatibilityWindow`
+
+Compatibility aliases such as `workspace_root`, `project_roots`, `reuse`, `tmux`, `launch_pi`, `pi_bin`, `timeout`, `allow_tmux_fallback`, `workspaceBridgeEnabled`, `workspaceBridgeBin`, `workspaceBridgeDiscoveryTimeoutMs`, `workspaceDashboardEnabled`, `workspaceDashboardMaxItems`, `workspaceDashboardRefreshTmux`, and related historical Pi extension settings remain recognized and produce source diagnostics.
+
+## Runtime control and fallback semantics
+
+Interactive controls (`send`, `follow-up`, `steer`) use pi-bridge first when configured and available. Bridge outcomes are reported as `sent`, `waiting-confirmation`, `failed`, or `unavailable` with diagnostics and correlation output when available.
+
+If bridge delivery is unavailable, Hermes only uses degraded tmux fallback when `fallback.enabled=true`, `fallback.allowTmuxSendKeys=true`, and the tmux pane cwd is verified when `fallback.requireVerifiedCwd=true`. Otherwise Hermes writes a prompt artifact and returns `manual-action-required`; manual/artifact fallback never claims bridge acknowledgement.
+
+`abort` is intentionally separate from `stop`. Semantic abort is unavailable until bridge/Pi exposes abort support. `stop` may kill the recorded tmux session and remains a destructive session action.
+
+## Dashboard model and actions
+
+Dashboard projections are read-only and rebuildable from `.pepito-workspace.yaml`, `.pepito/history.jsonl`, `.pepito/result.json`, tmux liveness/cwd evidence, and optional `.pepito/bridge-state.json` evidence. They are not persisted as authoritative state.
+
+Dashboard item states include `active`, `inactive`, `running`, `thinking`, `waiting`, `error`, and `unknown`. Each item includes `stateReason`, diagnostics, degraded markers, `refreshedAt`, and action availability for `send`, `follow-up`, `steer`, `abort`, `stop`, `attach`, `open`, `clean`, `inspect`, and `refresh`.
+
+The Hermes web dashboard discovers the plugin through `dashboard/manifest.json`. The bundle at `dashboard/dist/index.js` registers the `hermes-pi-workspaces` tab and calls backend routes mounted from `dashboard/plugin_api.py` under `/api/plugins/hermes-pi-workspaces/`. Those routes delegate to the existing `dashboard_api.py` and `config_tools.py` services.
+
+The visible tab shows:
+
+- effective config summary: `workspaceRoot`, `projectRoots`, `maxDiscoveryDepth`, bridge flags, fallback flags, target settings path, and selected save scope;
+- workspace list and state counts for active/inactive/running/thinking/waiting/error/unknown projections, honoring `dashboard.maxItems` and `dashboard.showInactive` from the same selected scope/cwd used for config display and actions;
+- global refresh plus per-workspace controls rendered from each item's action capability map, including disabled unavailable actions such as `abort` with reasons and degraded markers;
+- prompt input for capability-advertised send/follow-up/steer actions;
+- explicit user/project config save scope with project `cwd` input; validate/save are blocked until a user deliberately selects a scope, and project scope requires `cwd`.
+
+## Migration and rollback
+
+Hermes reads compatible legacy `.pepito-workspace.yaml` records during the migration window and emits deprecation diagnostics. New create/control operations write Hermes-owned metadata and history. Rollback is compatibility-oriented: the old Pi extension may remain installed as a reference/fallback surface, but Hermes will not delete legacy files unless `clean(confirm=true)` is explicitly requested.
 
 ## Install
 
@@ -148,21 +233,24 @@ ln -s /path/to/hermes-pi-workspaces ~/.hermes/plugins/hermes-pi-workspaces
 hermes plugins enable hermes-pi-workspaces
 ```
 
-Restart Hermes or start a fresh session after enabling so the `pi_workspaces` toolset is loaded. Verify with:
+Restart Hermes or start a fresh session after enabling so the `pi_workspaces` toolset is loaded. Restart `hermes dashboard` or call authenticated `/api/dashboard/plugins/rescan` so the dashboard discovers `dashboard/manifest.json`; the running dashboard caches plugin discovery. Verify with:
 
 ```bash
 hermes plugins list --plain --no-bundled
 hermes tools list | grep pi_workspaces
+curl -s http://127.0.0.1:9119/api/dashboard/plugins | grep hermes-pi-workspaces
 ```
 
 ## Verification
 
+Run from the repository root:
+
 ```bash
-python -m py_compile __init__.py schemas.py tools.py workspace_manager.py verify_plugin.py
-python verify_plugin.py
-python -m compileall -q .
+python -m compileall -q hermes-plugins/hermes-pi-workspaces hermes-plugins/hermes-task-orchestrator
+(cd hermes-plugins/hermes-pi-workspaces && python verify_plugin.py)
+node scripts/verify-vstack-migration.mjs
 ```
 
-`verify_plugin.py` simulates Hermes package loading, registers the tools against a fake context, creates a temporary git repo, creates Hermes-owned workspaces/worktrees, checks state/history, and tests the Kanban task-id path.
+`verify_plugin.py` simulates Hermes package loading, registers the tools against a fake context, creates a temporary git repo, creates Hermes-owned workspaces/worktrees, checks legacy `task_id` payload compatibility, state/history/dashboard/control behavior, malformed bridge-state handling, prompt artifacts, task-orchestrator adapters, and the Kanban task-id path.
 
 Additional manual validation evidence and the ownership-boundary checklist are in `docs/validation.md`.

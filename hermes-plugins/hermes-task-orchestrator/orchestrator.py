@@ -97,11 +97,6 @@ class TaskOrchestrator:
     def _validate(self, request: dict[str, Any]) -> dict[str, Any] | None:
         if not request["title"]:
             return validation_error("title is required")
-        if not request.get("description") and not request.get("prompt"):
-            return validation_error(
-                "title plus at least one of description or prompt is required",
-                details={"missing": ["description", "prompt"]},
-            )
         if not request["project_key"]:
             return validation_error("project_key is required")
         if request["source"] not in self.source_adapters:

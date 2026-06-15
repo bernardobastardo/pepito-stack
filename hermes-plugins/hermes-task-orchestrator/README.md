@@ -1,6 +1,6 @@
 # Hermes Task Orchestrator Plugin
 
-`hermes-task-orchestrator` is a bundled standalone plugin that registers the model-facing `task_orchestrator_run` tool. The MVP creates or resolves a durable Hermes Kanban task, calls a Pi workspace-provider seam, calls a Pi executor seam only after workspace preparation succeeds, and returns one structured response.
+`hermes-task-orchestrator` is a bundled standalone plugin that registers the model-facing `task_orchestrator_run` tool. The MVP creates or resolves a durable Hermes Kanban task, calls the Hermes-owned Pi workspace provider, calls a Pi executor seam only after workspace preparation succeeds, and returns one structured response.
 
 The plugin is opt-in. Enable the bundled plugin through `plugins.enabled` and expose the `task-orchestrator` toolset through normal Hermes tool configuration. The MVP does not change core default toolsets.
 
@@ -9,9 +9,9 @@ The plugin is opt-in. Enable the bundled plugin through `plugins.enabled` and ex
 1. Validate input.
 2. Create or resolve a durable task through the selected task source.
 3. Prepare a workspace through the selected workspace provider.
-4. Stop and block the task if the workspace provider is unavailable.
-5. Launch the selected executor only after workspace preparation succeeds.
-6. Stop and block the task if the executor is unavailable.
+4. Stop and block the task if the workspace provider fails with a structured error.
+5. Launch or attach the selected executor only after workspace preparation succeeds.
+6. Preserve degraded/manual runtime status instead of returning unavailable stubs when Hermes can prepare a workspace.
 7. Map executor status back to source lifecycle status and return the orchestration response.
 
 Direct launch bypasses Kanban dispatcher spawning for this MVP.
@@ -157,7 +157,7 @@ Response:
 }
 ```
 
-Default MVP behavior returns `ok=false` with `error.code="unavailable-provider"` because no concrete in-repo Pi workspace runtime exists.
+The provider calls `hermes-pi-workspaces` directly. It returns `ok=true` with workspace id/path/branch/prompt artifact when Hermes can create or reuse a workspace, and returns `workspace-prepare-failed` only for concrete preparation errors.
 
 ## Executor contract
 
@@ -190,15 +190,15 @@ Response:
 }
 ```
 
-Default MVP behavior returns `ok=false` with `error.code="unavailable-executor"` because no concrete in-repo Pi executor runtime exists.
+The executor calls `hermes-pi-workspaces` runtime helpers to launch or attach tmux/Pi. When tmux/Pi cannot be verified, the executor preserves structured degraded/manual diagnostics and may return normalized `blocked` status without using the old unavailable-executor stub.
 
 ## Unavailable error contracts
 
-`unavailable-provider` means the task exists, but workspace preparation could not start. The orchestrator blocks the source task and does not call the executor.
+`workspace-prepare-failed` means the task exists, but Hermes-owned workspace preparation failed. The orchestrator blocks the source task and does not call the executor.
 
-`unavailable-executor` means the task exists and workspace context exists, but execution could not start. The orchestrator blocks the source task and preserves both task and workspace context.
+`executor-launch-failed` means the task exists and workspace context exists, but Hermes runtime launch/attach raised a concrete error. If launch is merely degraded or manual-action-required, the executor returns structured diagnostics instead of the old unavailable-executor stub.
 
-Both errors include `code`, `message`, `adapter`, and `integration_point`.
+Errors include `code`, `message`, `adapter`, and `integration_point`.
 
 ## Lifecycle mapping
 
@@ -216,4 +216,4 @@ The default `needs-review` mapping uses the formal Kanban `review` status.
 
 Task-source adapters own task visibility and lifecycle transitions. Workspace providers own workspace metadata and preparation. Executors own running work in a prepared workspace. The orchestrator owns composition, status mapping, and structured error reporting.
 
-The MVP does not implement Jira, custom task sources, OpenCode, Claude Code, Codex, generic CLI executors, Kanban dispatcher integration, a dashboard rewrite, or real Pi runtime integration.
+The MVP does not implement Jira, custom task sources, OpenCode, Claude Code, Codex, generic CLI executors, Kanban dispatcher integration, or non-Pi runtimes. Workspace/worktree/tmux/bridge/dashboard internals remain owned by `hermes-pi-workspaces`; the orchestrator only calls provider/executor seams.
