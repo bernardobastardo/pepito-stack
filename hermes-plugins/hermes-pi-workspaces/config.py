@@ -16,6 +16,7 @@ import tempfile
 DEFAULT_WORKSPACE_ROOT = "~/pepito/workspaces"
 DEFAULT_COMMAND_TIMEOUT_MS = 120000
 DEFAULT_MAX_DISCOVERY_DEPTH = 6
+DEFAULT_BRIDGE_BIN = "pi-bridge"
 
 LEGACY_KEY_MAP = {
     "workspace_root": "workspaceRoot",
@@ -24,6 +25,7 @@ LEGACY_KEY_MAP = {
     "tmux": "tmuxEnabled",
     "launch_pi": "launchPiDefault",
     "pi_bin": "piBin",
+    "piCommand": "piBin",
     "timeout": "legacyTimeoutSeconds",
     "max_depth": "maxDiscoveryDepth",
     "workspacesEnabled": "enabled",
@@ -346,7 +348,7 @@ def config_editor_metadata() -> dict[str, Any]:
                 "description": "Core workspace and launch behavior.",
                 "fields": [
                     {"path": "workspaceRoot", "label": "Workspace root", "control": "text", "placeholder": DEFAULT_WORKSPACE_ROOT},
-                    {"path": "piBin", "label": "Pi binary", "control": "text", "placeholder": "pi"},
+                    {"path": "piBin", "label": "Pi command", "control": "text", "placeholder": "pi", "help": "Command launched inside tmux with exec. Default is pi; this is not pi-bridge."},
                     {"path": "commandTimeoutMs", "label": "Command timeout ms", "control": "number", "min": 1},
                     {"path": "maxDiscoveryDepth", "label": "Max discovery depth", "control": "number", "min": 0},
                     {"path": "projectRoots", "label": "Project roots", "control": "textarea", "rows": 5, "placeholder": "/home/you/projects\n/home/you/other-projects", "help": "One root per line. These roots are scanned for pepito.toml repositories."},
@@ -371,14 +373,21 @@ def config_editor_metadata() -> dict[str, Any]:
                 ],
             },
             {
-                "title": "Bridge",
-                "description": "pi-bridge discovery and control settings.",
+                "title": "Bridge control",
+                "description": "pi-session-bridge must be loaded in the launched Pi session. The pi-bridge control client is resolved from PATH by default and is not the Pi launcher.",
                 "fields": [
-                    {"path": "bridge.bin", "label": "Bridge binary", "control": "text", "placeholder": "pi-bridge"},
-                    {"path": "bridge.discoveryTimeoutMs", "label": "Discovery timeout ms", "control": "number", "min": 1},
-                    {"path": "bridge.extensionOverride", "label": "Extension override", "control": "text", "placeholder": "Optional", "blankAsNull": True},
-                    {"path": "bridge.enabled", "label": "Bridge enabled", "control": "checkbox"},
+                    {"path": "bridge.discoveryTimeoutMs", "label": "Bridge discovery timeout ms", "control": "number", "min": 1, "help": "How long Hermes waits for the launched Pi session to appear in pi-session-bridge."},
+                    {"path": "bridge.enabled", "label": "Bridge control enabled", "control": "checkbox"},
                     {"path": "bridge.requireAckForInteractiveControls", "label": "Require ack for interactive controls", "control": "checkbox"},
+                ],
+            },
+            {
+                "title": "Advanced bridge control overrides",
+                "description": "Rare environment overrides. Leave blank/default to resolve pi-bridge from PATH.",
+                "advanced": True,
+                "fields": [
+                    {"path": "bridge.bin", "label": "Bridge client command override", "control": "text", "placeholder": DEFAULT_BRIDGE_BIN, "defaultValue": DEFAULT_BRIDGE_BIN, "omitWhenDefault": True, "clearWhenDefault": True, "blankAsNull": True, "help": "Advanced only. This control client talks to an already running Pi session; it does not launch Pi. Leave as pi-bridge to resolve from PATH without saving an override."},
+                    {"path": "bridge.extensionOverride", "label": "Session bridge extension override", "control": "text", "placeholder": "Optional", "blankAsNull": True, "help": "Advanced only. Leave blank unless a non-default pi-session-bridge extension identity is required."},
                 ],
             },
             {
@@ -460,8 +469,20 @@ def validate_config_shape(payload: dict[str, Any]) -> None:
         raise ValueError("projectRoots must be a string or array of strings")
 
 
+def bridge_bin_reset_requested(args: dict[str, Any] | None = None) -> bool:
+    raw_args = dict(args or {})
+    raw = raw_args.get("config") if isinstance(raw_args.get("config"), dict) else raw_args
+    normalized, _ = normalize_keys(dict(raw or {}), "config-tool")
+    bridge = normalized.get("bridge")
+    if not isinstance(bridge, dict) or "bin" not in bridge:
+        return False
+    return str(bridge.get("bin") or "").strip() in {"", DEFAULT_BRIDGE_BIN}
+
+
 def canonical_persisted_config(args: dict[str, Any] | None = None, *, validate_roots: bool = False) -> dict[str, Any]:
     payload = config_payload_from_args(args)
+    if isinstance(payload.get("bridge"), dict) and str(payload["bridge"].get("bin") or "").strip() in {"", DEFAULT_BRIDGE_BIN}:
+        payload["bridge"] = {key: value for key, value in payload["bridge"].items() if key != "bin"}
     if validate_roots and "projectRoots" in payload:
         for root in _path_list(payload["projectRoots"]):
             if not root.exists() or not root.is_dir():
@@ -496,6 +517,7 @@ def persist_config(args: dict[str, Any] | None = None) -> dict[str, Any]:
     require_config_write_scope(args)
     target = settings_path_for_scope(args)
     existing = read_settings_document(target)
+    bridge_bin_reset = bridge_bin_reset_requested(args)
     payload = canonical_persisted_config(args, validate_roots=True)
     prewrite_resolved = resolve_config({**payload, "cwd": args.get("cwd")})
     vstack = existing.setdefault("vstack", {})
@@ -510,6 +532,8 @@ def persist_config(args: dict[str, Any] | None = None) -> dict[str, Any]:
     current = config_root.setdefault(CANONICAL_CONFIG_KEY, {})
     if not isinstance(current, dict):
         raise ValueError(f"settings field {CONFIG_STORAGE_FORMAT} must be an object")
+    if isinstance(current.get("bridge"), dict) and (bridge_bin_reset or (isinstance(payload.get("bridge"), dict) and "bin" not in payload["bridge"] and current["bridge"].get("bin") == DEFAULT_BRIDGE_BIN)):
+        current["bridge"].pop("bin", None)
     _merge(current, payload)
     atomic_write_json(target, existing)
     resolved = resolve_config({"cwd": args.get("cwd")})
@@ -604,7 +628,7 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
         ),
         bridge=BridgeConfig(
             enabled=_bool(bridge.get("enabled"), True),
-            bin=str(bridge.get("bin") or os.environ.get("PI_BRIDGE_BIN") or "pi-bridge"),
+            bin=str(bridge.get("bin") or os.environ.get("PI_BRIDGE_BIN") or DEFAULT_BRIDGE_BIN),
             discoveryTimeoutMs=_int(bridge.get("discoveryTimeoutMs"), 2000),
             requireAckForInteractiveControls=_bool(bridge.get("requireAckForInteractiveControls"), False),
             extensionOverride=str(bridge.get("extensionOverride")) if bridge.get("extensionOverride") else None,

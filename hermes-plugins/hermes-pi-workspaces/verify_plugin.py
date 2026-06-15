@@ -218,8 +218,20 @@ const editorFixture = {
       { path: 'workspaceRoot', label: 'Workspace root', control: 'text', placeholder: '~/pepito/workspaces' },
       { path: 'projectRoots', label: 'Project roots', control: 'textarea', rows: 5, placeholder: '/home/you/projects\\n/home/you/other-projects', help: 'One root per line.' }
     ]
+  }, {
+    title: 'Bridge control',
+    fields: [
+      { path: 'bridge.enabled', label: 'Bridge control enabled', control: 'checkbox' }
+    ]
+  }, {
+    title: 'Advanced bridge control overrides',
+    advanced: true,
+    fields: [
+      { path: 'bridge.bin', label: 'Bridge client command override', control: 'text', placeholder: 'pi-bridge', defaultValue: 'pi-bridge', omitWhenDefault: true, clearWhenDefault: true, blankAsNull: true }
+    ]
   }]
 };
+const overrideData = Object.assign({}, fixtureData, { config: Object.assign({}, fixtureData.config, { bridge: { enabled: true, bin: 'custom-bridge' } }) });
 const sandbox = {
   URLSearchParams, Promise, Object, Array, String, Boolean, JSON,
   window: {
@@ -240,7 +252,14 @@ const sandbox = {
   stateIndex = 0;
   const tree = registered.component();
   const renderedText = textOf(tree);
-  for (const expected of ['abort (unavailable)', 'semantic abort unsupported', 'send (degraded)', 'follow-up (degraded)', 'steer (unavailable)', 'steer unavailable', 'requires active tmux', 'Workspace root', 'Project roots', 'Sanitized JSON payload preview']) {
+  if (!renderedText.includes('PATH/default: pi-bridge')) throw new Error(`default bridge client should render as PATH/default ${renderedText}`);
+  if (renderedText.includes('override: pi-bridge')) throw new Error(`default bridge client should not render as override ${renderedText}`);
+  renderStates = [overrideData, overrideData.config, editorFixture, [], false, '', 'project', '/tmp/project', '/tmp/project/.pi/settings.json', { t1: 'hello prompt' }];
+  stateIndex = 0;
+  const overrideTree = registered.component();
+  const overrideText = textOf(overrideTree);
+  if (!overrideText.includes('override: custom-bridge')) throw new Error(`explicit bridge override not rendered ${overrideText}`);
+  for (const expected of ['abort (unavailable)', 'semantic abort unsupported', 'send (degraded)', 'follow-up (degraded)', 'steer (unavailable)', 'steer unavailable', 'requires active tmux', 'Workspace root', 'Project roots', 'Advanced settings', 'Advanced bridge control overrides', 'Sanitized JSON payload preview']) {
     if (!renderedText.includes(expected)) throw new Error(`missing rendered text: ${expected}\n${renderedText}`);
   }
   const promptInput = flatten(tree, []).find((item) => item && item.type === 'input' && item.props.placeholder === 'Prompt for send/follow-up/steer');
@@ -263,6 +282,16 @@ const sandbox = {
   if (!actionCall) throw new Error(`missing open action call ${JSON.stringify(fetchCalls)}`);
   const body = JSON.parse(actionCall.options.body);
   if (body.scope !== 'project' || body.cwd !== '/tmp/project') throw new Error(`missing scope/cwd in action body ${JSON.stringify(body)}`);
+  const saveButton = allButtons.find((button) => textOf(button) === 'Save');
+  if (!saveButton || saveButton.props.disabled === true) throw new Error(`bad save button ${JSON.stringify(saveButton)}`);
+  await saveButton.props.onClick();
+  await Promise.resolve();
+  await Promise.resolve();
+  const saveCall = fetchCalls.find((call) => call.url === '/api/plugins/hermes-pi-workspaces/config' && call.options && call.options.method === 'POST');
+  if (!saveCall) throw new Error(`missing config save call ${JSON.stringify(fetchCalls)}`);
+  const saveBody = JSON.parse(saveCall.options.body);
+  if (saveBody.config && saveBody.config.bridge && saveBody.config.bridge.bin === 'pi-bridge') throw new Error(`default bridge.bin should not be saved as pi-bridge ${JSON.stringify(saveBody)}`);
+  if (!saveBody.config || !saveBody.config.bridge || saveBody.config.bridge.bin !== null) throw new Error(`default bridge.bin should send an explicit clear intent ${JSON.stringify(saveBody)}`);
 })().catch((err) => { console.error(err && err.stack || err); process.exit(1); });
 """,
             str(bundle_path),
@@ -556,6 +585,42 @@ const sandbox = {
             assert saved_plugin["workspaceRoot"] == str(workspace_root.resolve()), saved_plugin
             assert saved_plugin["projectRoots"] == [str(tmp.resolve())], saved_plugin
             assert saved_plugin["bridge"]["bin"] == "bridge-test", saved_plugin
+            default_bridge_dir = tmp / "default-bridge-persist"
+            default_bridge_dir.mkdir()
+            default_bridge_settings = default_bridge_dir / "settings.json"
+            default_bridge_settings.write_text(json.dumps({"vstack": {"extensionManager": {"config": {"hermes-pi-workspaces": {"bridge": {"bin": "pi-bridge"}}}}}}), encoding="utf8")
+            os.environ["PI_CODING_AGENT_DIR"] = str(default_bridge_dir)
+            default_bridge_saved = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"enabled": True, "bin": "pi-bridge"}}}))
+            assert default_bridge_saved["success"] is True, default_bridge_saved
+            default_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
+            assert "bin" not in default_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"].get("bridge", {}), default_bridge_doc
+            custom_bridge_set = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"bin": "custom-bridge"}}}))
+            assert custom_bridge_set["success"] is True, custom_bridge_set
+            custom_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
+            assert custom_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]["bridge"]["bin"] == "custom-bridge", custom_bridge_doc
+            omitted_bridge_set = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"enabled": False}}}))
+            assert omitted_bridge_set["success"] is True, omitted_bridge_set
+            omitted_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
+            assert omitted_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]["bridge"]["bin"] == "custom-bridge", omitted_bridge_doc
+            reset_bridge_set = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"bin": "pi-bridge"}}}))
+            assert reset_bridge_set["success"] is True, reset_bridge_set
+            reset_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
+            assert "bin" not in reset_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"].get("bridge", {}), reset_bridge_doc
+            blank_bridge_set = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"bin": "blank-bridge"}}}))
+            assert blank_bridge_set["success"] is True, blank_bridge_set
+            blank_bridge_clear = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"bin": ""}}}))
+            assert blank_bridge_clear["success"] is True, blank_bridge_clear
+            blank_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
+            assert "bin" not in blank_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"].get("bridge", {}), blank_bridge_doc
+            null_bridge_set = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"bin": "null-bridge"}}}))
+            assert null_bridge_set["success"] is True, null_bridge_set
+            null_bridge_clear = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"bin": None}}}))
+            assert null_bridge_clear["success"] is True, null_bridge_clear
+            null_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
+            assert "bin" not in null_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"].get("bridge", {}), null_bridge_doc
+            os.environ["PI_CODING_AGENT_DIR"] = str(pi_dir)
+            pi_command_alias = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"piCommand": "pi-dev"}}))
+            assert pi_command_alias["success"] is True and pi_command_alias["data"]["config"]["piBin"] == "pi-dev", pi_command_alias
             effective_config = json.loads(handlers["pi_workspace_config_get"]({"scope": "user", "cwd": str(tmp)}))
             assert effective_config["success"] is True, effective_config
             assert effective_config["data"]["config"]["workspaceRoot"] == str(workspace_root.resolve()), effective_config
@@ -569,6 +634,15 @@ const sandbox = {
             editor = effective_config["data"].get("editor") or {}
             editor_fields = [field for section in editor.get("sections", []) for field in section.get("fields", [])]
             assert editor.get("defaults") and any(field.get("path") == "projectRoots" and field.get("control") == "textarea" for field in editor_fields), editor
+            pi_field = next((field for field in editor_fields if field.get("path") == "piBin"), None)
+            bridge_bin_field = next((field for field in editor_fields if field.get("path") == "bridge.bin"), None)
+            bridge_section = next((section for section in editor.get("sections", []) if section.get("title") == "Bridge control"), {})
+            advanced_bridge_section = next((section for section in editor.get("sections", []) if section.get("title") == "Advanced bridge control overrides"), {})
+            assert pi_field and pi_field.get("label") == "Pi command" and "not pi-bridge" in pi_field.get("help", ""), pi_field
+            assert all(field.get("path") != "bridge.bin" for field in bridge_section.get("fields", [])), bridge_section
+            assert advanced_bridge_section.get("advanced") is True, advanced_bridge_section
+            assert bridge_bin_field and bridge_bin_field in advanced_bridge_section.get("fields", []) and "does not launch Pi" in bridge_bin_field.get("help", ""), bridge_bin_field
+            assert bridge_bin_field.get("omitWhenDefault") is True and bridge_bin_field.get("clearWhenDefault") is True and bridge_bin_field.get("blankAsNull") is True, bridge_bin_field
             extension_field = next((field for field in editor_fields if field.get("path") == "bridge.extensionOverride"), None)
             assert extension_field and extension_field.get("blankAsNull") is True and "omitWhenBlank" not in extension_field, extension_field
             roundtrip_config = json.loads(json.dumps(effective_config["data"]["config"]))

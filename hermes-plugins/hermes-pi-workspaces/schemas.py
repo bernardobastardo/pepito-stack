@@ -19,7 +19,8 @@ COMMON_CONFIG_PROPS = {
     "reuseExisting": {"type": "boolean", "description": "Canonical reuse policy. Default true."},
     "tmuxEnabled": {"type": "boolean", "description": "Canonical tmux enablement. Default true; set false to opt out when Pi launch is also false/omitted."},
     "launchPiDefault": {"type": "boolean", "description": "Canonical Pi launch default. Default true; set false to create/open the workspace without launching Pi."},
-    "piBin": {"type": "string", "description": "Canonical Pi executable name/path. Default PI_BIN or pi."},
+    "piBin": {"type": "string", "description": "Canonical Pi command launched inside tmux with exec. Default PI_BIN or pi. This is not pi-bridge."},
+    "piCommand": {"type": "string", "description": "Compatibility alias for piBin/Pi command."},
     "commandTimeoutMs": {"type": "integer", "description": "Canonical command timeout in milliseconds."},
     "maxDiscoveryDepth": {"type": "integer", "description": "Canonical repo discovery depth."},
     "dashboard": {"type": "object", "description": "Dashboard settings that use the same shared WorkspaceConfig schema."},
@@ -33,7 +34,7 @@ COMMON_CONFIG_PROPS = {
     "reuse": {"type": "boolean", "description": "Compatibility alias for reuseExisting."},
     "tmux": {"type": "boolean", "description": "Compatibility alias for tmuxEnabled/requested tmux session."},
     "launch_pi": {"type": "boolean", "description": "Compatibility alias for launchPiDefault/requested Pi launch."},
-    "pi_bin": {"type": "string", "description": "Compatibility alias for piBin."},
+    "pi_bin": {"type": "string", "description": "Compatibility alias for piBin/Pi command."},
     "timeout": {"type": "integer", "description": "Compatibility timeout alias in seconds or milliseconds."},
 }
 
@@ -58,7 +59,7 @@ COMMON_CREATE_PROPS = {
 
 PI_WORKSPACE_CREATE = {
     "name": "pi_workspace_create",
-    "description": "Deterministically resolve configured projectRoots, read pepito.toml internally, create/reuse worktrees and branches, then create tmux, launch Pi, and send any prompt inline through pi-bridge by default. AI callers should only call this tool; legacy skills/manual find/read/tmux steps are not part of this path.",
+    "description": "Deterministically resolve configured projectRoots, read pepito.toml internally, create/reuse worktrees and branches, then create tmux, launch the Pi command, and send any prompt inline through the PATH-resolved pi-bridge control client by default. AI callers should only call this tool; legacy skills/manual find/read/tmux steps are not part of this path.",
     "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS},
 }
 

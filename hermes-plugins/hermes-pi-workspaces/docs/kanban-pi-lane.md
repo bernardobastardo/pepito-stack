@@ -51,7 +51,7 @@ Pi owns:
 
 Yes, when requested. The plugin may create/reuse a tmux session because workspace/runtime launch is now a Hermes-plugin responsibility. This is not hidden behind a Pi workspace CLI anymore.
 
-`pi-session-bridge` can still be added as the preferred live control channel later; tmux remains the simple local UI/fallback for the MVP.
+The launched Pi session must load `pi-session-bridge` for live prompt delivery. Hermes uses the PATH-resolved `pi-bridge` control client after the session is registered; tmux remains the local UI/fallback.
 
 ## Example worker behavior
 
