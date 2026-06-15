@@ -13,7 +13,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .config import WorkspaceConfig, bridge_lookup_cwd, resolve_bridge_client
+from .config import DEFAULT_BRIDGE_BIN, WorkspaceConfig, bridge_lookup_cwd, resolve_bridge_client
 from .workspace_manager import now, run
 
 
@@ -41,17 +41,17 @@ class PiBridgeTransport:
     def send(self, metadata: dict[str, Any], prompt_text: str, kind: str) -> TransportOutcome:
         if not self.config.bridge.enabled:
             return TransportOutcome("unavailable", self.name, diagnostics=["bridge disabled by config"])
-        bridge_client = resolve_bridge_client(self.config.bridge.bin, cwd=bridge_target_cwd(metadata))
+        bridge_client = resolve_bridge_client(cwd=bridge_target_cwd(metadata))
         if not bridge_client.found:
-            return TransportOutcome("unavailable", self.name, diagnostics=[f"bridge client not found: {bridge_client.configured}; searched: {', '.join(bridge_client.searched)}"])
+            return TransportOutcome("unavailable", self.name, diagnostics=[f"bridge unavailable; pi-bridge runtime tool was not found; searched: {', '.join(bridge_client.searched)}"])
         timeout = max(1, int(self.config.bridge.discoveryTimeoutMs / 1000))
-        target, diagnostics = self._wait_for_target(metadata, timeout, bridge_client.command or self.config.bridge.bin)
+        target, diagnostics = self._wait_for_target(metadata, timeout, bridge_client.command or DEFAULT_BRIDGE_BIN)
         if target is None:
             return TransportOutcome("unavailable", self.name, diagnostics=diagnostics)
         pid = target.get("pid")
         if not pid:
             return TransportOutcome("unavailable", self.name, diagnostics=[*diagnostics, "bridge target did not expose a pid"])
-        command = [bridge_client.command or self.config.bridge.bin, "request", "--pid", str(pid), "-"]
+        command = [bridge_client.command or DEFAULT_BRIDGE_BIN, "request", "--pid", str(pid), "-"]
         request = json.dumps({"type": request_type(kind), "message": prompt_text, "deliverAs": "auto"})
         try:
             completed = subprocess.run(command, input=request, text=True, capture_output=True, timeout=timeout, check=False)

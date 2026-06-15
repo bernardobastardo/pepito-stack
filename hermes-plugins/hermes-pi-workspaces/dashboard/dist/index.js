@@ -63,11 +63,6 @@
     );
   }
 
-  function bridgeClientLabel(bridge) {
-    const bin = bridge && typeof bridge.bin === "string" ? bridge.bin.trim() : "";
-    return bin && bin !== "pi-bridge" ? "override: " + bin : "PATH/default: pi-bridge";
-  }
-
   function ConfigSummary(props) {
     const config = props.config || {};
     const projectRoots = Array.isArray(config.projectRoots) ? config.projectRoots.join(", ") : "";
@@ -80,7 +75,7 @@
         h(SummaryRow, { label: "Project roots", value: projectRoots }),
         h(SummaryRow, { label: "Max discovery depth", value: config.maxDiscoveryDepth }),
         h(SummaryRow, { label: "Pi command", value: config.piBin || "pi" }),
-        h(SummaryRow, { label: "Bridge control", value: "enabled=" + Boolean(bridge.enabled) + ", client=" + bridgeClientLabel(bridge) + ", requires pi-session-bridge" }),
+        h(SummaryRow, { label: "Bridge control", value: "enabled=" + Boolean(bridge.enabled) + ", runtime tool=pi-bridge, requires pi-session-bridge" }),
         h(SummaryRow, { label: "Fallback", value: "enabled=" + Boolean(fallback.enabled) + ", tmuxSendKeys=" + Boolean(fallback.allowTmuxSendKeys) + ", requireVerifiedCwd=" + Boolean(fallback.requireVerifiedCwd) }),
         h(SummaryRow, { label: "Target settings path", value: props.settingsPath }),
         h(SummaryRow, { label: "Selected save scope", value: props.scope || "not selected" }),
@@ -271,10 +266,7 @@
       if (field.control === "number" && value !== "" && value !== undefined && value !== null) value = Number(value);
       if (field.blankAsNull && String(value || "").trim() === "") value = null;
       if (field.omitWhenBlank && String(value || "").trim() === "") return result;
-      if (field.omitWhenDefault && String(value == null ? "" : value).trim() === String(field.defaultValue == null ? "" : field.defaultValue).trim()) {
-        if (field.clearWhenDefault) setPath(result, path, null);
-        return result;
-      }
+      if (field.omitWhenDefault && String(value == null ? "" : value).trim() === String(field.defaultValue == null ? "" : field.defaultValue).trim()) return result;
       setPath(result, path, value);
       return result;
     }, {});

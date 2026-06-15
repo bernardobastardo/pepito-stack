@@ -85,7 +85,6 @@ class DashboardConfig:
 class BridgeClientResolution:
     command: str | None
     searched: list[str]
-    configured: str
 
     @property
     def found(self) -> bool:
@@ -95,7 +94,6 @@ class BridgeClientResolution:
 @dataclass
 class BridgeConfig:
     enabled: bool = True
-    bin: str = "pi-bridge"
     discoveryTimeoutMs: int = 2000
     requireAckForInteractiveControls: bool = False
     extensionOverride: str | None = None
@@ -194,20 +192,16 @@ def bridge_lookup_cwd(metadata: dict[str, Any] | None = None, task_workspace: st
     return str(value) if value else None
 
 
-def bridge_client_candidates(command: str | None = None, *, cwd: str | os.PathLike[str] | None = None) -> list[Path]:
-    name = str(command or DEFAULT_BRIDGE_BIN).strip() or DEFAULT_BRIDGE_BIN
+def bridge_client_candidates(*, cwd: str | os.PathLike[str] | None = None) -> list[Path]:
     candidates: list[Path] = []
-    if "/" in name or os.sep in name:
-        candidates.append(expand_path(name))
-    else:
-        if cwd:
-            current = expand_path(cwd)
-            for parent in (current, *current.parents):
-                candidates.append(parent / ".pi" / "bin" / name)
-                if (parent / ".git").exists() or (parent / ".pi").exists():
-                    break
-        candidates.append(expand_path(os.environ.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "bin" / name)
-        candidates.append(expand_path("~/.pi/agent") / "bin" / name)
+    if cwd:
+        current = expand_path(cwd)
+        for parent in (current, *current.parents):
+            candidates.append(parent / ".pi" / "bin" / DEFAULT_BRIDGE_BIN)
+            if (parent / ".git").exists() or (parent / ".pi").exists():
+                break
+    candidates.append(expand_path(os.environ.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "bin" / DEFAULT_BRIDGE_BIN)
+    candidates.append(expand_path("~/.pi/agent") / "bin" / DEFAULT_BRIDGE_BIN)
     unique: list[Path] = []
     seen: set[str] = set()
     for candidate in candidates:
@@ -218,19 +212,17 @@ def bridge_client_candidates(command: str | None = None, *, cwd: str | os.PathLi
     return unique
 
 
-def resolve_bridge_client(command: str | None = None, *, cwd: str | os.PathLike[str] | None = None) -> BridgeClientResolution:
-    name = str(command or DEFAULT_BRIDGE_BIN).strip() or DEFAULT_BRIDGE_BIN
+def resolve_bridge_client(*, cwd: str | os.PathLike[str] | None = None) -> BridgeClientResolution:
     searched: list[str] = []
-    if "/" not in name and os.sep not in name:
-        path_match = shutil.which(name)
-        searched.append(f"PATH:{name}")
-        if path_match:
-            return BridgeClientResolution(path_match, searched, name)
-    for candidate in bridge_client_candidates(name, cwd=cwd):
+    path_match = shutil.which(DEFAULT_BRIDGE_BIN)
+    searched.append(f"PATH:{DEFAULT_BRIDGE_BIN}")
+    if path_match:
+        return BridgeClientResolution(path_match, searched)
+    for candidate in bridge_client_candidates(cwd=cwd):
         searched.append(str(candidate))
         if candidate.exists() and os.access(candidate, os.X_OK):
-            return BridgeClientResolution(str(candidate), searched, name)
-    return BridgeClientResolution(None, searched, name)
+            return BridgeClientResolution(str(candidate), searched)
+    return BridgeClientResolution(None, searched)
 
 
 def expand_path(value: str | os.PathLike[str] | None, default: str | None = None) -> Path:
@@ -391,7 +383,7 @@ RESPONSE_ONLY_CONFIG_FIELDS = {
 
 NESTED_CONFIG_FIELDS = {
     "dashboard": {"enabled", "defaultMode", "autoShow", "refreshIntervalMs", "maxItems", "showInactive", "showExternal", "refreshRuntime"},
-    "bridge": {"enabled", "bin", "discoveryTimeoutMs", "requireAckForInteractiveControls", "extensionOverride"},
+    "bridge": {"enabled", "discoveryTimeoutMs", "requireAckForInteractiveControls", "extensionOverride"},
     "fallback": {"enabled", "allowTmuxSendKeys", "requireVerifiedCwd", "labelDegradedControls"},
     "compatibility": {"readLegacyMetadata", "deprecationWarnings", "compatibilityWindow"},
 }
@@ -444,12 +436,11 @@ def config_editor_metadata() -> dict[str, Any]:
                 ],
             },
             {
-                "title": "Advanced bridge control overrides",
-                "description": "Rare environment overrides. Leave blank/default to resolve pi-bridge from PATH.",
+                "title": "Advanced bridge session options",
+                "description": "Rare session-bridge overrides. Hermes always resolves the pi-bridge runtime tool automatically; no bridge client path is configured here.",
                 "advanced": True,
                 "defaultOpen": False,
                 "fields": [
-                    {"path": "bridge.bin", "label": "Bridge client command override", "control": "text", "placeholder": DEFAULT_BRIDGE_BIN, "defaultValue": DEFAULT_BRIDGE_BIN, "omitWhenDefault": True, "clearWhenDefault": True, "blankAsNull": True, "help": "Advanced only. This control client talks to an already running Pi session; it does not launch Pi. Leave as pi-bridge to resolve from PATH without saving an override."},
                     {"path": "bridge.extensionOverride", "label": "Session bridge extension override", "control": "text", "placeholder": "Optional", "blankAsNull": True, "help": "Advanced only. Leave blank unless a non-default pi-session-bridge extension identity is required."},
                 ],
             },
@@ -510,6 +501,8 @@ def config_payload_from_args(args: dict[str, Any] | None = None) -> dict[str, An
         ignored.update({"scope", "project", "projectScope", "cwd", "dryRun"})
     payload = {k: v for k, v in raw.items() if k not in ignored and v is not None}
     normalized, _ = normalize_keys(payload, "config-tool")
+    if isinstance(normalized.get("bridge"), dict):
+        normalized["bridge"] = {key: value for key, value in normalized["bridge"].items() if key != "bin"}
     unknown = sorted(k for k in normalized if k not in CONFIG_FIELDS and k != "legacyTimeoutSeconds")
     if unknown:
         raise ValueError(f"unknown config field(s): {', '.join(unknown)}")
@@ -533,20 +526,8 @@ def validate_config_shape(payload: dict[str, Any]) -> None:
         raise ValueError("projectRoots must be a string or array of strings")
 
 
-def bridge_bin_reset_requested(args: dict[str, Any] | None = None) -> bool:
-    raw_args = dict(args or {})
-    raw = raw_args.get("config") if isinstance(raw_args.get("config"), dict) else raw_args
-    normalized, _ = normalize_keys(dict(raw or {}), "config-tool")
-    bridge = normalized.get("bridge")
-    if not isinstance(bridge, dict) or "bin" not in bridge:
-        return False
-    return str(bridge.get("bin") or "").strip() in {"", DEFAULT_BRIDGE_BIN}
-
-
 def canonical_persisted_config(args: dict[str, Any] | None = None, *, validate_roots: bool = False) -> dict[str, Any]:
     payload = config_payload_from_args(args)
-    if isinstance(payload.get("bridge"), dict) and str(payload["bridge"].get("bin") or "").strip() in {"", DEFAULT_BRIDGE_BIN}:
-        payload["bridge"] = {key: value for key, value in payload["bridge"].items() if key != "bin"}
     if validate_roots and "projectRoots" in payload:
         for root in _path_list(payload["projectRoots"]):
             if not root.exists() or not root.is_dir():
@@ -576,12 +557,30 @@ def read_settings_document(path: Path) -> dict[str, Any]:
     return parsed
 
 
+def prune_bridge_bin_from_config_object(value: Any) -> None:
+    if not isinstance(value, dict):
+        return
+    value.pop("workspaceBridgeBin", None)
+    bridge = value.get("bridge")
+    if isinstance(bridge, dict):
+        bridge.pop("bin", None)
+
+
+def prune_legacy_bridge_bins(settings: dict[str, Any]) -> None:
+    prune_bridge_bin_from_config_object(settings.get("hermesPiWorkspaces"))
+    config_root = (((settings.get("vstack") or {}).get("extensionManager") or {}).get("config") or {})
+    if not isinstance(config_root, dict):
+        return
+    for key in PLUGIN_CONFIG_KEYS:
+        prune_bridge_bin_from_config_object(config_root.get(key))
+
+
 def persist_config(args: dict[str, Any] | None = None) -> dict[str, Any]:
     args = dict(args or {})
     require_config_write_scope(args)
     target = settings_path_for_scope(args)
     existing = read_settings_document(target)
-    bridge_bin_reset = bridge_bin_reset_requested(args)
+    prune_legacy_bridge_bins(existing)
     payload = canonical_persisted_config(args, validate_roots=True)
     prewrite_resolved = resolve_config({**payload, "cwd": args.get("cwd")})
     vstack = existing.setdefault("vstack", {})
@@ -596,7 +595,7 @@ def persist_config(args: dict[str, Any] | None = None) -> dict[str, Any]:
     current = config_root.setdefault(CANONICAL_CONFIG_KEY, {})
     if not isinstance(current, dict):
         raise ValueError(f"settings field {CONFIG_STORAGE_FORMAT} must be an object")
-    if isinstance(current.get("bridge"), dict) and (bridge_bin_reset or (isinstance(payload.get("bridge"), dict) and "bin" not in payload["bridge"] and current["bridge"].get("bin") == DEFAULT_BRIDGE_BIN)):
+    if isinstance(current.get("bridge"), dict):
         current["bridge"].pop("bin", None)
     _merge(current, payload)
     atomic_write_json(target, existing)
@@ -661,7 +660,7 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
         if section in merged and not isinstance(merged.get(section), dict):
             diagnostics.append({"field": section, "source": "resolved", "key": section, "message": f"{section} must be an object; defaults were used"})
     dashboard = merged.get("dashboard") if isinstance(merged.get("dashboard"), dict) else {}
-    bridge = merged.get("bridge") if isinstance(merged.get("bridge"), dict) else {}
+    bridge = {key: value for key, value in merged.get("bridge", {}).items() if key != "bin"} if isinstance(merged.get("bridge"), dict) else {}
     fallback = merged.get("fallback") if isinstance(merged.get("fallback"), dict) else {}
     compatibility = merged.get("compatibility") if isinstance(merged.get("compatibility"), dict) else {}
 
@@ -692,7 +691,6 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
         ),
         bridge=BridgeConfig(
             enabled=_bool(bridge.get("enabled"), True),
-            bin=str(bridge.get("bin") or os.environ.get("PI_BRIDGE_BIN") or DEFAULT_BRIDGE_BIN),
             discoveryTimeoutMs=_int(bridge.get("discoveryTimeoutMs"), 2000),
             requireAckForInteractiveControls=_bool(bridge.get("requireAckForInteractiveControls"), False),
             extensionOverride=str(bridge.get("extensionOverride")) if bridge.get("extensionOverride") else None,

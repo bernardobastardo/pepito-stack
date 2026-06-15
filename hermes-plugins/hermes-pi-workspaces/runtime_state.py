@@ -210,9 +210,9 @@ def inspect_bridge(task_workspace: Path, metadata: dict[str, Any], config: Works
         return data
     if not config.bridge.enabled:
         return {"status": "unavailable", "diagnostics": [{"source": "bridge", "message": "bridge disabled by config"}]}
-    bridge_client = resolve_bridge_client(config.bridge.bin, cwd=bridge_lookup_cwd(metadata, task_workspace))
+    bridge_client = resolve_bridge_client(cwd=bridge_lookup_cwd(metadata, task_workspace))
     if not bridge_client.found:
-        return {"status": "unavailable", "diagnostics": [{"source": "bridge", "message": f"bridge client not found: {bridge_client.configured}", "searched": bridge_client.searched}]}
+        return {"status": "unavailable", "diagnostics": [{"source": "bridge", "message": "bridge unavailable; pi-bridge runtime tool was not found", "searched": bridge_client.searched}]}
     return {"status": "unknown", "diagnostics": [{"source": "bridge", "message": "bridge target discovery is not recorded for this workspace"}]}
 
 

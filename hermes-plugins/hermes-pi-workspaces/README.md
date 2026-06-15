@@ -10,7 +10,7 @@ Hermes plugin
   -> create/reuse task branch + git worktree
   -> write workspace metadata and inline prompt records
   -> open tmux and launch the Pi command (`pi` by default) unless explicitly disabled
-  -> wait for pi-session-bridge registration and use the PATH-resolved pi-bridge control client for prompt delivery
+  -> wait for pi-session-bridge registration and use the standard pi-bridge runtime tool for prompt delivery
   -> expose explicit degraded/manual fallback when bridge is unavailable
   -> rebuild dashboard state from durable metadata plus runtime probes
   -> expose state/send/steer/abort/history/result/stop/clean/dashboard tools
@@ -174,15 +174,15 @@ Canonical keys:
 - `commandTimeoutMs`: default `120000`
 - `maxDiscoveryDepth`: default `6`
 - `dashboard.enabled`, `dashboard.showInactive`, `dashboard.refreshRuntime`, etc.
-- `bridge.enabled`, `bridge.discoveryTimeoutMs`, `bridge.requireAckForInteractiveControls`; advanced `bridge.bin` only overrides the `pi-bridge` control client lookup, which otherwise resolves from PATH and is not persisted when left as the default `pi-bridge`
+- `bridge.enabled`, `bridge.discoveryTimeoutMs`, `bridge.requireAckForInteractiveControls`; `pi-bridge` is a runtime dependency, not a workspace/user config value
 - `fallback.enabled`, `fallback.allowTmuxSendKeys`, `fallback.requireVerifiedCwd`, `fallback.labelDegradedControls`
 - `compatibility.readLegacyMetadata`, `compatibility.deprecationWarnings`, `compatibility.compatibilityWindow`
 
-Compatibility aliases such as `workspace_root`, `project_roots`, `reuse`, `tmux`, `launch_pi`, `pi_bin`, `piCommand`, `timeout`, `allow_tmux_fallback`, `workspaceBridgeEnabled`, `workspaceBridgeBin`, `workspaceBridgeDiscoveryTimeoutMs`, `workspaceDashboardEnabled`, `workspaceDashboardMaxItems`, `workspaceDashboardRefreshTmux`, and related historical Pi extension settings remain recognized and produce source diagnostics. `workspaceBridgeBin` is treated as an advanced control-client override, not a launcher setting.
+Compatibility aliases such as `workspace_root`, `project_roots`, `reuse`, `tmux`, `launch_pi`, `pi_bin`, `piCommand`, `timeout`, `allow_tmux_fallback`, `workspaceBridgeEnabled`, `workspaceBridgeDiscoveryTimeoutMs`, `workspaceDashboardEnabled`, `workspaceDashboardMaxItems`, `workspaceDashboardRefreshTmux`, and related historical Pi extension settings remain recognized and produce source diagnostics. Historical `workspaceBridgeBin` / `bridge.bin` values are ignored and pruned on save because the bridge client is a runtime dependency.
 
 ## Runtime control and fallback semantics
 
-Initial prompts and interactive controls (`send`, `follow-up`, `steer`) use `pi-bridge` as a control client after the default tmux launch starts the Pi command and the running Pi session appears in the `pi-session-bridge` registry/socket. Hermes resolves `pi-bridge` from PATH, then known local install locations such as project `.pi/bin/pi-bridge` and `~/.pi/agent/bin/pi-bridge`, unless advanced `bridge.bin` overrides the client name/path. It polls `pi-bridge list --json`, targets the matching session by `--pid`, and sends inline JSON with `pi-bridge request --pid <pid> -`; prompts are not sent as `@file` arguments. Bridge outcomes are reported as `sent`, `waiting-confirmation`, `failed`, or `unavailable` with diagnostics and correlation output when available.
+Initial prompts and interactive controls (`send`, `follow-up`, `steer`) use the standard `pi-bridge` runtime tool after the default tmux launch starts the Pi command and the running Pi session appears in the `pi-session-bridge` registry/socket. Hermes resolves `pi-bridge` from the runtime environment, polls `pi-bridge list --json`, targets the matching session by `--pid`, and sends inline JSON with `pi-bridge request --pid <pid> -`; prompts are not sent as `@file` arguments. If the runtime tool or session is unavailable, Hermes records an unavailable bridge outcome and falls back to manual/degraded handling instead of asking for bridge path configuration.
 
 If bridge delivery is unavailable, Hermes only uses degraded tmux fallback when `fallback.enabled=true`, `fallback.allowTmuxSendKeys=true`, and the tmux pane cwd is verified when `fallback.requireVerifiedCwd=true`. Otherwise Hermes returns `manual-action-required`; manual fallback never claims bridge acknowledgement and does not make `.md` prompt files by default.
 

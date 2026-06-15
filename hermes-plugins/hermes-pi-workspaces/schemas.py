@@ -24,7 +24,7 @@ COMMON_CONFIG_PROPS = {
     "commandTimeoutMs": {"type": "integer", "description": "Canonical command timeout in milliseconds."},
     "maxDiscoveryDepth": {"type": "integer", "description": "Canonical repo discovery depth."},
     "dashboard": {"type": "object", "description": "Dashboard settings that use the same shared WorkspaceConfig schema."},
-    "bridge": {"type": "object", "description": "Bridge settings: enabled, bin, discoveryTimeoutMs, requireAckForInteractiveControls."},
+    "bridge": {"type": "object", "description": "Bridge settings: enabled, discoveryTimeoutMs, requireAckForInteractiveControls. The pi-bridge runtime tool is not configured here."},
     "fallback": {"type": "object", "description": "Fallback settings: enabled, allowTmuxSendKeys, requireVerifiedCwd, labelDegradedControls."},
     "compatibility": {"type": "object", "description": "Compatibility settings for legacy metadata/settings during migration."},
     "diagnostics": {"type": "boolean", "description": "Return source diagnostics where available."},
@@ -59,7 +59,7 @@ COMMON_CREATE_PROPS = {
 
 PI_WORKSPACE_CREATE = {
     "name": "pi_workspace_create",
-    "description": "Deterministically resolve configured projectRoots, read pepito.toml internally, create/reuse worktrees and branches, then create tmux, launch the Pi command, and send any prompt inline through the PATH-resolved pi-bridge control client by default. AI callers should only call this tool; legacy skills/manual find/read/tmux steps are not part of this path.",
+    "description": "Deterministically resolve configured projectRoots, read pepito.toml internally, create/reuse worktrees and branches, then create tmux, launch the Pi command, and send any prompt inline through the standard pi-bridge runtime protocol when available. AI callers should only call this tool; legacy skills/manual find/read/tmux steps are not part of this path.",
     "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS},
 }
 
