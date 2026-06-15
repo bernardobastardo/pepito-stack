@@ -2,7 +2,7 @@
 
 Unlike the old Pi-side `pepito-workspaces` extension, this plugin owns the
 workspace control plane inside Hermes: discovery, worktree/branch creation,
-metadata, optional tmux/Pi launch, status/history/result, and cleanup.
+metadata, default tmux/Pi launch, status/history/result, and cleanup.
 """
 
 from __future__ import annotations

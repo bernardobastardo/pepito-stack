@@ -363,6 +363,8 @@ const sandbox = {
             bridge_calls = []
             launch_events = []
             try:
+                tmux_session_exists = {"value": False}
+
                 def fake_which(binary):
                     if binary in {"tmux", "pi", "pi-bridge"}:
                         return f"/fake/bin/{binary}"
@@ -373,7 +375,9 @@ const sandbox = {
                         tmux_calls.append(command)
                         launch_events.append(("tmux", command))
                         if command[1] == "has-session":
-                            return subprocess.CompletedProcess(command, 1, "", "missing")
+                            return subprocess.CompletedProcess(command, 0 if tmux_session_exists["value"] else 1, "", "" if tmux_session_exists["value"] else "missing")
+                        if command[1] == "new-session":
+                            tmux_session_exists["value"] = True
                         return subprocess.CompletedProcess(command, 0, "", "")
                     return original_run(command, cwd=cwd, timeout=timeout, allow_failure=allow_failure)
 
@@ -398,9 +402,29 @@ const sandbox = {
                             "projectRoots": [str(discovery_root)],
                             "workspaceRoot": str(deterministic_workspace_root),
                             "maxDiscoveryDepth": 2,
-                            "tmux": True,
-                            "launch_pi": True,
                             "prompt": "deterministic launch",
+                        }
+                    )
+                )
+                deterministic_reuse = json.loads(
+                    handlers["pi_workspace_create"](
+                        {
+                            "taskRef": "deterministic-case",
+                            "projectKey": "casekey",
+                            "projectRoots": [str(discovery_root)],
+                            "workspaceRoot": str(deterministic_workspace_root),
+                            "maxDiscoveryDepth": 2,
+                            "prompt": "deterministic reuse",
+                        }
+                    )
+                )
+                deterministic_open = json.loads(
+                    handlers["pi_workspace_dashboard_action"](
+                        {
+                            "taskRef": "deterministic-case",
+                            "workspaceRoot": str(deterministic_workspace_root),
+                            "action": "open",
+                            "prompt": "deterministic open",
                         }
                     )
                 )
@@ -411,18 +435,31 @@ const sandbox = {
             assert deterministic_create["success"] is True, deterministic_create
             assert deterministic_create["data"]["projectResolution"]["match"] == "key", deterministic_create
             assert deterministic_create["data"]["repos"][0]["sourceRealpath"] == str(case_repo.resolve()), deterministic_create
+            assert deterministic_create["data"]["tmux"]["enabled"] is True and deterministic_create["data"]["tmux"]["launchPi"] is True, deterministic_create
             assert deterministic_create["data"]["tmux"]["launch"]["status"] == "launched", deterministic_create
             assert any(call[:2] == ["tmux", "new-session"] and call[-1] == "exec pi" for call in tmux_calls), tmux_calls
             assert not any(call[1] == "send-keys" for call in tmux_calls), tmux_calls
-            assert [call["command"][1] for call in bridge_calls] == ["list", "request"], bridge_calls
-            request_payload = json.loads(bridge_calls[-1]["input"])
-            assert bridge_calls[-1]["command"] == ["pi-bridge", "request", "--pid", "4242", "-"], bridge_calls
-            assert request_payload == {"type": "prompt", "message": "deterministic launch", "deliverAs": "auto"}, request_payload
+            assert deterministic_reuse["success"] is True and deterministic_reuse["data"].get("reused") is True, deterministic_reuse
+            assert deterministic_reuse["data"]["tmux"]["launch"]["status"] == "reused", deterministic_reuse
+            assert deterministic_open["success"] is True and deterministic_open["data"]["action"] == "open", deterministic_open
+            assert [call["command"][1] for call in bridge_calls] == ["list", "request", "list", "request", "list", "request"], bridge_calls
+            request_payloads = [json.loads(call["input"]) for call in bridge_calls if call["command"][1] == "request"]
+            assert all(call["command"] == ["pi-bridge", "request", "--pid", "4242", "-"] for call in bridge_calls if call["command"][1] == "request"), bridge_calls
+            assert request_payloads == [
+                {"type": "prompt", "message": "deterministic launch", "deliverAs": "auto"},
+                {"type": "prompt", "message": "deterministic reuse", "deliverAs": "auto"},
+                {"type": "prompt", "message": "deterministic open", "deliverAs": "auto"},
+            ], request_payloads
             assert "--prompt-file" not in bridge_calls[-1]["command"], bridge_calls
             assert launch_events.index(next(event for event in launch_events if event[0] == "bridge" and event[1][1] == "list")) > launch_events.index(next(event for event in launch_events if event[0] == "tmux" and event[1][1] == "new-session")), launch_events
             assert deterministic_create["data"]["tmux"]["prompts"][-1]["deliveryMethod"] == "bridge", deterministic_create
+            assert deterministic_reuse["data"]["tmux"]["prompts"][-1]["deliveryMethod"] == "bridge", deterministic_reuse
             assert "promptText" in deterministic_create["data"]["tmux"]["prompts"][-1] and "promptArtifact" not in deterministic_create["data"]["tmux"]["prompts"][-1], deterministic_create
+            assert "promptArtifact" not in deterministic_reuse["data"]["tmux"]["prompts"][-1], deterministic_reuse
             assert not (deterministic_workspace_root / "deterministic-case" / ".pepito" / "prompts").exists(), deterministic_create
+            print("default_tmux_pi_bridge_prompt: ok")
+            print("reuse_tmux_pi_bridge_prompt: ok")
+            print("open_tmux_pi_bridge_prompt: ok")
             fallback_create = json.loads(handlers["pi_workspace_create"]({"taskRef": "deterministic-name", "projectKey": "friendly-name", "projectRoots": [str(discovery_root)], "workspaceRoot": str(tmp / "fallback-workspaces"), "maxDiscoveryDepth": 2, "dryRun": True, "tmux": False, "launch_pi": False}))
             assert fallback_create["success"] is True and fallback_create["data"]["projectResolution"]["match"] == "project-name-fallback", fallback_create
             ambiguous_create = json.loads(handlers["pi_workspace_create"]({"taskRef": "deterministic-ambiguous", "projectKey": "shared-name", "projectRoots": [str(discovery_root)], "workspaceRoot": str(tmp / "ambiguous-workspaces"), "maxDiscoveryDepth": 2, "dryRun": True}))
@@ -664,7 +701,7 @@ const sandbox = {
 
             replay = json.loads(
                 handlers["pi_workspace_create"](
-                    {"taskRef": "t_native001", "repos": [str(repo)], "workspaceRoot": str(workspace_root), "prompt": "do it", "tmuxEnabled": False}
+                    {"taskRef": "t_native001", "repos": [str(repo)], "workspaceRoot": str(workspace_root), "prompt": "do it", "tmuxEnabled": False, "launchPiDefault": False}
                 )
             )
             assert replay["success"] is True and replay["data"].get("reused") is True, replay
@@ -811,9 +848,9 @@ const sandbox = {
                     calls.append(("attach", task_id))
                     return {"success": True, "data": {"action": "attach"}}
 
-                def open(self, task_id):
-                    calls.append(("open", task_id))
-                    return {"success": True, "data": {"action": "open"}}
+                def open(self, task_id, prompt=None):
+                    calls.append(("open", task_id, prompt))
+                    return {"success": True, "data": {"action": "open", "prompt": prompt}}
 
                 def clean(self, task_id, *, confirm=False):
                     calls.append(("clean", task_id, confirm))

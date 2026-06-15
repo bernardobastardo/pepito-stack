@@ -103,13 +103,24 @@ class CompatibilityConfig:
 
 
 @dataclass
+class LaunchIntent:
+    tmux_requested: bool
+    launch_pi_requested: bool
+    explicit_tmux: bool
+    explicit_launch_pi: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class WorkspaceConfig:
     enabled: bool = True
     workspaceRoot: Path = field(default_factory=lambda: expand_path(DEFAULT_WORKSPACE_ROOT))
     projectRoots: list[Path] = field(default_factory=list)
     reuseExisting: bool = True
     tmuxEnabled: bool = True
-    launchPiDefault: bool = False
+    launchPiDefault: bool = True
     piBin: str = "pi"
     commandTimeoutMs: int = DEFAULT_COMMAND_TIMEOUT_MS
     maxDiscoveryDepth: int = DEFAULT_MAX_DISCOVERY_DEPTH
@@ -275,6 +286,24 @@ def _path_list(value: Any) -> list[Path]:
         return []
     values = [value] if isinstance(value, str) else list(value)
     return [expand_path(item) for item in values if str(item).strip()]
+
+
+def resolve_launch_intent(args: dict[str, Any] | None, config: "WorkspaceConfig") -> LaunchIntent:
+    raw = {k: v for k, v in dict(args or {}).items() if v is not None}
+    normalized, _ = normalize_keys(raw, "launch-intent")
+    explicit_tmux = "tmuxEnabled" in normalized
+    explicit_launch_pi = "launchPiDefault" in normalized or "launchPi" in raw
+    tmux_requested = _bool(normalized.get("tmuxEnabled"), config.tmuxEnabled)
+    if "launchPiDefault" in normalized:
+        launch_value = normalized.get("launchPiDefault")
+    elif "launchPi" in raw:
+        launch_value = raw.get("launchPi")
+    else:
+        launch_value = config.launchPiDefault
+    launch_pi_requested = _bool(launch_value, config.launchPiDefault)
+    if not tmux_requested and explicit_tmux and not explicit_launch_pi:
+        launch_pi_requested = False
+    return LaunchIntent(tmux_requested, launch_pi_requested, explicit_tmux, explicit_launch_pi)
 
 
 CONFIG_FIELDS = {
@@ -548,13 +577,18 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
     fallback = merged.get("fallback") if isinstance(merged.get("fallback"), dict) else {}
     compatibility = merged.get("compatibility") if isinstance(merged.get("compatibility"), dict) else {}
 
+    tmux_enabled = _bool(merged.get("tmuxEnabled"), True)
+    launch_pi_default = _bool(merged.get("launchPiDefault") if "launchPiDefault" in merged else merged.get("launchPi"), True)
+    if not tmux_enabled and "launchPiDefault" not in merged and "launchPi" not in merged:
+        launch_pi_default = False
+
     config = WorkspaceConfig(
         enabled=_bool(merged.get("enabled"), True),
         workspaceRoot=expand_path(merged.get("workspaceRoot") or DEFAULT_WORKSPACE_ROOT),
         projectRoots=_path_list(merged.get("projectRoots")),
         reuseExisting=_bool(merged.get("reuseExisting"), True),
-        tmuxEnabled=_bool(merged.get("tmuxEnabled"), True),
-        launchPiDefault=_bool(merged.get("launchPiDefault") if "launchPiDefault" in merged else merged.get("launchPi"), False),
+        tmuxEnabled=tmux_enabled,
+        launchPiDefault=launch_pi_default,
         piBin=str(merged.get("piBin") or os.environ.get("PI_BIN") or "pi"),
         commandTimeoutMs=command_timeout,
         maxDiscoveryDepth=_int(merged.get("maxDiscoveryDepth"), DEFAULT_MAX_DISCOVERY_DEPTH),

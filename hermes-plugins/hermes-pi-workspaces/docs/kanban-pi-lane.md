@@ -60,7 +60,7 @@ A `pi-worker` profile skill can be as simple as:
 ```text
 1. kanban_show()
 2. choose required repo paths from the task body/project mapping
-3. pi_workspace_create_for_kanban(repos=[...], prompt=<task title/body>, launch_pi=true)
+3. pi_workspace_create_for_kanban(repos=[...], prompt=<task title/body>)
 4. poll pi_workspace_result(task_id=$HERMES_KANBAN_TASK)
 5. kanban_complete(...) when result is done, or kanban_block(...) if Pi needs input/fails
 ```

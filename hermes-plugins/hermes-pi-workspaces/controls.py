@@ -88,10 +88,21 @@ class WorkspaceControlService:
             return self._action_result("attach", "unavailable", snapshot.get("metadata", {}), reason="no tmux session recorded")
         return self._action_result("attach", "manual-action-required", snapshot.get("metadata", {}), commands=[f"tmux attach -t {session}"])
 
-    def open(self, task_id: str) -> dict[str, Any]:
-        snapshot = self.snapshot(task_id)
+    def open(self, task_id: str, prompt: str | None = None) -> dict[str, Any]:
+        task_path, metadata = self._load(task_id)
+        result = wm.apply_launch_and_prompt(task_path, metadata, self.args, self.config.to_legacy_settings(), prompt, kind="open", record_undelivered_prompt=False)
+        snapshot = build_snapshot(task_path, metadata, self.config).to_dict()
+        launch = metadata.get("tmux", {}).get("launch", {})
+        if result.get("prompt") is not None:
+            return result["prompt"]
+        if launch.get("status") in {"launched", "reused"}:
+            return {
+                "success": True,
+                "data": {"action": "open", "status": launch.get("status"), "launch": launch, "snapshot": snapshot},
+                "summary": f"open {launch.get('status')} for {metadata.get('taskRef')}",
+            }
         path = snapshot.get("taskWorkspacePath")
-        return self._action_result("open", "manual-action-required", snapshot.get("metadata", {}), commands=[f"cd {path}"])
+        return self._action_result("open", "manual-action-required", metadata, commands=[f"cd {path}"], reason="tmux/Pi launch unavailable")
 
     def clean(self, task_id: str, *, confirm: bool = False) -> dict[str, Any]:
         return wm.clean_workspace({**self.args, "task_id": task_id, "confirm": confirm})
@@ -134,7 +145,7 @@ def capabilities_for_snapshot(snapshot: dict[str, Any], config: dict[str, Any] |
             "abort": {"available": False, "reason": "semantic abort unsupported without bridge abort capability"},
             "stop": {"available": bool(metadata.get("tmux", {}).get("sessionName")), "reason": "destructive session stop; separate from abort"},
             "attach": {"available": session_active, "reason": None if session_active else "requires active or recoverable tmux session"},
-            "open": {"available": True, "reason": "opens workspace path manually"},
+            "open": {"available": True, "reason": "launches or reuses the workspace tmux/Pi session"},
             "clean": {"available": True, "reason": "requires confirm=true"},
         },
     }

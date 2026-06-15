@@ -9,7 +9,7 @@ Hermes plugin
   -> discover / select git repos
   -> create/reuse task branch + git worktree
   -> write workspace metadata and inline prompt records
-  -> optionally open tmux and launch `pi`
+  -> open tmux and launch `pi` by default unless explicitly disabled
   -> wait for pi-session-bridge registration and prefer pi-bridge for prompt delivery
   -> expose explicit degraded/manual fallback when bridge is unavailable
   -> rebuild dashboard state from durable metadata plus runtime probes
@@ -54,8 +54,8 @@ Owned by this Hermes plugin:
 - git worktree creation/reuse
 - `.pepito-workspace.yaml` metadata
 - inline prompt records in workspace metadata/history, with explicit `.pepito/prompts/` files only for debug/audit callers
-- tmux session creation/reuse/stop when requested
-- optional `pi` launch inside the created workspace; `pi-bridge` is only a control client after the Pi session registers through `pi-session-bridge`
+- tmux session creation/reuse/stop, enabled by default with explicit opt-out
+- `pi` launch inside the created workspace by default; `pi-bridge` is only a control client after the Pi session registers through `pi-session-bridge`
 
 Not owned by Pi anymore:
 
@@ -75,9 +75,7 @@ Explicit repo:
   "task_id": "t_eef5f6f7",
   "repos": ["/home/bernat/personal/pepito-stack"],
   "workspace_root": "~/pepito/workspaces",
-  "prompt": "Implementa la tarea...",
-  "tmux": true,
-  "launch_pi": true
+  "prompt": "Implementa la tarea..."
 }
 ```
 
@@ -170,8 +168,8 @@ Canonical keys:
 - `workspaceRoot`: default `~/pepito/workspaces`
 - `projectRoots`: roots for repo discovery
 - `reuseExisting`: default `true`
-- `tmuxEnabled`: default `true`
-- `launchPiDefault`: default `false`
+- `tmuxEnabled`: default `true`; set `false` to opt out when Pi launch is also false/omitted
+- `launchPiDefault`: default `true`; set `false` to create/open without launching Pi
 - `piBin` / `PI_BIN`: default `pi`
 - `commandTimeoutMs`: default `120000`
 - `maxDiscoveryDepth`: default `6`
@@ -184,7 +182,7 @@ Compatibility aliases such as `workspace_root`, `project_roots`, `reuse`, `tmux`
 
 ## Runtime control and fallback semantics
 
-Interactive controls (`send`, `follow-up`, `steer`) use `pi-bridge` as a control client after the tmux session launches `pi` and the running Pi session appears in the `pi-session-bridge` registry/socket. Hermes polls `pi-bridge list --json`, targets the matching session by `--pid`, and sends inline JSON with `pi-bridge request --pid <pid> -`; prompts are not sent as `@file` arguments. Bridge outcomes are reported as `sent`, `waiting-confirmation`, `failed`, or `unavailable` with diagnostics and correlation output when available.
+Initial prompts and interactive controls (`send`, `follow-up`, `steer`) use `pi-bridge` as a control client after the default tmux launch starts `pi` and the running Pi session appears in the `pi-session-bridge` registry/socket. Hermes polls `pi-bridge list --json`, targets the matching session by `--pid`, and sends inline JSON with `pi-bridge request --pid <pid> -`; prompts are not sent as `@file` arguments. Bridge outcomes are reported as `sent`, `waiting-confirmation`, `failed`, or `unavailable` with diagnostics and correlation output when available.
 
 If bridge delivery is unavailable, Hermes only uses degraded tmux fallback when `fallback.enabled=true`, `fallback.allowTmuxSendKeys=true`, and the tmux pane cwd is verified when `fallback.requireVerifiedCwd=true`. Otherwise Hermes returns `manual-action-required`; manual fallback never claims bridge acknowledgement and does not make `.md` prompt files by default.
 

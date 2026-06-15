@@ -2,7 +2,7 @@
 
 This module ports the core responsibilities that used to live in the Pi
 `pepito-workspaces` extension into a Hermes plugin: repo discovery, branch and
-worktree creation/reuse, workspace metadata, prompt artifacts, optional tmux/Pi
+worktree creation/reuse, workspace metadata, inline prompt records, default tmux/Pi
 launch, and lifecycle/status operations.
 """
 
@@ -30,7 +30,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     yaml = None  # type: ignore[assignment]
 
-from .config import DEFAULT_WORKSPACE_ROOT, project_settings_path, resolve_config
+from .config import DEFAULT_WORKSPACE_ROOT, project_settings_path, resolve_config, resolve_launch_intent
 
 METADATA_FILE = ".pepito-workspace.yaml"
 METADATA_KIND = "pepito-workspace"
@@ -120,6 +120,14 @@ def validate_task_ref(value: str) -> str:
 def load_settings(args: dict[str, Any], require_project_roots: bool = False) -> dict[str, Any]:
     try:
         return resolve_config(args, require_project_roots=require_project_roots).to_legacy_settings()
+    except ValueError as exc:
+        raise WorkspaceValidationError(str(exc)) from exc
+
+
+def launch_intent_for_args(args: dict[str, Any], config: Any | None = None) -> Any:
+    try:
+        resolved = config or resolve_config(args)
+        return resolve_launch_intent(args, resolved)
     except ValueError as exc:
         raise WorkspaceValidationError(str(exc)) from exc
 
@@ -432,6 +440,7 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
     dry_run = bool(args.get("dry_run", args.get("dryRun", False)))
     if reuse and not dry_run and metadata_path(task_workspace).exists():
         existing = read_metadata(task_workspace)
+        apply_launch_and_prompt(task_workspace, existing, args, settings, prompt, kind="initial", record_undelivered_prompt=False)
         return {"success": True, "summary": f"Workspace {task_ref} reused with {len(existing.get('repos', []))} repo(s).", "data": existing | {"metadataPath": str(metadata_path(task_workspace)), "reused": True}}
     base_branch_arg = args.get("base_branch") or args.get("baseBranch")
     urgent = bool(args.get("urgent", False))
@@ -519,25 +528,31 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
         write_metadata(metadata)
         raise
 
-    tmux_requested = bool(args.get("tmux", settings["tmux_enabled"]))
-    launch_pi_requested = bool(args.get("launch_pi", args.get("launchPi", settings["launch_pi"])))
-    if tmux_requested or launch_pi_requested:
-        metadata["tmux"] = launch_tmux(metadata, settings, launch_pi=launch_pi_requested)
-    if prompt:
-        launch = metadata.get("tmux", {}).get("launch", {})
-        can_deliver_initial = launch_pi_requested and metadata.get("tmux", {}).get("available") is True and launch.get("status") in {"launched", "reused"} and not launch.get("diagnostics")
-        if can_deliver_initial:
-            from .config import resolve_config as _resolve_config
-            from .controls import deliver_prompt
-
-            deliver_prompt(task_workspace, metadata, str(prompt), "initial", _resolve_config(args))
-        else:
-            prompt_entry = record_prompt(metadata, str(prompt), "initial")
-            metadata.setdefault("tmux", {}).setdefault("prompts", []).append(prompt_entry)
-            write_history_event(task_workspace, {"type": "prompt", "kind": "initial", "prompt": prompt_entry})
-
+    apply_launch_and_prompt(task_workspace, metadata, args, settings, prompt, kind="initial")
     path = write_metadata(metadata)
     return {"success": True, "summary": f"Workspace {task_ref} ready with {len(metadata['repos'])} repo(s).", "data": metadata | {"metadataPath": str(path)}}
+
+
+def apply_launch_and_prompt(task_workspace: Path, metadata: dict[str, Any], args: dict[str, Any], settings: dict[str, Any], prompt: Any = None, *, kind: str = "initial", record_undelivered_prompt: bool = True) -> dict[str, Any]:
+    config = resolve_config(args)
+    intent = launch_intent_for_args(args, config)
+    prompt_result = None
+    if intent.tmux_requested or intent.launch_pi_requested:
+        metadata["tmux"] = launch_tmux(metadata, settings, launch_pi=intent.launch_pi_requested)
+    if prompt:
+        launch = metadata.get("tmux", {}).get("launch", {})
+        can_deliver = intent.launch_pi_requested and metadata.get("tmux", {}).get("available") is True and launch.get("status") in {"launched", "reused"} and not launch.get("diagnostics")
+        if can_deliver:
+            from .controls import deliver_prompt
+
+            prompt_result = deliver_prompt(task_workspace, metadata, str(prompt), kind, config)
+        elif record_undelivered_prompt:
+            prompt_entry = record_prompt(metadata, str(prompt), kind)
+            metadata.setdefault("tmux", {}).setdefault("prompts", []).append(prompt_entry)
+            write_history_event(task_workspace, {"type": "prompt", "kind": kind, "prompt": prompt_entry})
+    metadata["updatedAt"] = now()
+    write_metadata(metadata)
+    return {"intent": intent.to_dict(), "prompt": prompt_result, "metadata": metadata}
 
 
 def record_prompt(metadata: dict[str, Any], prompt: str, kind: str) -> dict[str, Any]:

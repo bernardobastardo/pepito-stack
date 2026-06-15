@@ -56,7 +56,8 @@ class WorkspaceDashboardAPI:
         if action == "attach":
             return self.controls.attach(task_id)
         if action == "open":
-            return self.controls.open(task_id)
+            prompt = payload.get("prompt") or payload.get("command")
+            return self.controls.open(task_id, str(prompt).strip() if prompt else None)
         if action == "clean":
             return self.controls.clean(task_id, confirm=payload.get("confirm") is True)
         if action in {"inspect", "detail"}:

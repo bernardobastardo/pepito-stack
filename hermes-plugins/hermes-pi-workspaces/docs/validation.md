@@ -107,7 +107,7 @@ The plugin creates and manages:
 - git worktree under `<workspace_root>/<task_id>/<repo_id>`
 - `.pepito-workspace.yaml` metadata
 - inline prompt records in metadata/history, with `.pepito/prompts/*.md` artifacts only for explicit debug/audit callers
-- optional tmux session only when `tmux=true`/`tmuxEnabled=true` or `launch_pi=true`/`launchPiDefault=true`
+- default tmux session and Pi launch unless `tmux=false`/`tmuxEnabled=false` and `launch_pi=false`/`launchPiDefault=false` opt out
 - runtime snapshots from tmux/bridge/result evidence
 - pi-bridge-first control outcomes
 - explicit degraded/manual fallback outcomes
@@ -135,5 +135,5 @@ The rescan endpoint requires dashboard session auth and returned HTTP 401 when c
 ## Fixes applied during validation
 
 - Validation found one minor behavior mismatch: passing a prompt with `tmux=false` and `launch_pi=false` still opened a tmux shell because prompt presence alone triggered `launch_tmux()`.
-  Fixed in `workspace_manager.py`: inline prompt records are written without default prompt artifacts, and tmux/Pi launch now only happens when `tmux` or `launch_pi` is requested. `verify_plugin.py` now asserts that the no-tmux path keeps `tmux.enabled == false`.
+  Fixed in `workspace_manager.py`: inline prompt records are written without default prompt artifacts, and tmux/Pi launch only happens when defaults or explicit flags request it. `verify_plugin.py` asserts that explicit no-tmux/no-launch opt-out keeps `tmux.enabled == false` while omitted flags launch Pi and bridge-send the prompt by default.
 - Root task validation found legacy Pi-side `.pepito-workspace.yaml` files under `/home/bernat/pepito/workspaces` were real YAML, while the Hermes plugin only parsed JSON-formatted metadata. `workspace_manager.py` now reads both JSON and YAML metadata and normalizes YAML timestamps before JSON tool responses; `verify_plugin.py` covers this compatibility path.
