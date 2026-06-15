@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .config import WorkspaceConfig, resolve_config
+from .config import WorkspaceConfig, bridge_lookup_cwd, resolve_bridge_client, resolve_config
 from .workspace_manager import now, run
 
 
@@ -157,8 +157,8 @@ def task_state_from_evidence(
             return "waiting", "latest prompt awaits confirmation or manual action"
     if session_state == "active":
         if bridge.get("isIdle") is True:
-            return "waiting", "live session is idle with no terminal result"
-        return "running", "live session exists but no terminal result is known"
+            return "waiting", "live Pi session is idle; no result has been recorded yet"
+        return "running", "live Pi session detected; no result has been recorded yet"
     if metadata.get("status") == "failed":
         return "failed", "workspace metadata is failed"
     return "unknown", "insufficient runtime evidence"
@@ -210,8 +210,9 @@ def inspect_bridge(task_workspace: Path, metadata: dict[str, Any], config: Works
         return data
     if not config.bridge.enabled:
         return {"status": "unavailable", "diagnostics": [{"source": "bridge", "message": "bridge disabled by config"}]}
-    if shutil.which(config.bridge.bin) is None:
-        return {"status": "unavailable", "diagnostics": [{"source": "bridge", "message": f"{config.bridge.bin} binary not found"}]}
+    bridge_client = resolve_bridge_client(config.bridge.bin, cwd=bridge_lookup_cwd(metadata, task_workspace))
+    if not bridge_client.found:
+        return {"status": "unavailable", "diagnostics": [{"source": "bridge", "message": f"bridge client not found: {bridge_client.configured}", "searched": bridge_client.searched}]}
     return {"status": "unknown", "diagnostics": [{"source": "bridge", "message": "bridge target discovery is not recorded for this workspace"}]}
 
 

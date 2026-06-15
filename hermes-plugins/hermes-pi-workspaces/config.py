@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -78,6 +79,17 @@ class DashboardConfig:
     showInactive: bool = True
     showExternal: bool = True
     refreshRuntime: bool = True
+
+
+@dataclass
+class BridgeClientResolution:
+    command: str | None
+    searched: list[str]
+    configured: str
+
+    @property
+    def found(self) -> bool:
+        return bool(self.command)
 
 
 @dataclass
@@ -172,6 +184,53 @@ class WorkspaceConfig:
         if not include_diagnostics:
             data.pop("diagnostics", None)
         return data
+
+
+def bridge_lookup_cwd(metadata: dict[str, Any] | None = None, task_workspace: str | os.PathLike[str] | None = None) -> str | None:
+    metadata = metadata or {}
+    repos = metadata.get("repos") if isinstance(metadata.get("repos"), list) else []
+    first_repo = repos[0] if repos and isinstance(repos[0], dict) else {}
+    value = first_repo.get("worktreePath") or metadata.get("taskWorkspacePath") or task_workspace
+    return str(value) if value else None
+
+
+def bridge_client_candidates(command: str | None = None, *, cwd: str | os.PathLike[str] | None = None) -> list[Path]:
+    name = str(command or DEFAULT_BRIDGE_BIN).strip() or DEFAULT_BRIDGE_BIN
+    candidates: list[Path] = []
+    if "/" in name or os.sep in name:
+        candidates.append(expand_path(name))
+    else:
+        if cwd:
+            current = expand_path(cwd)
+            for parent in (current, *current.parents):
+                candidates.append(parent / ".pi" / "bin" / name)
+                if (parent / ".git").exists() or (parent / ".pi").exists():
+                    break
+        candidates.append(expand_path(os.environ.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "bin" / name)
+        candidates.append(expand_path("~/.pi/agent") / "bin" / name)
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = str(candidate)
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def resolve_bridge_client(command: str | None = None, *, cwd: str | os.PathLike[str] | None = None) -> BridgeClientResolution:
+    name = str(command or DEFAULT_BRIDGE_BIN).strip() or DEFAULT_BRIDGE_BIN
+    searched: list[str] = []
+    if "/" not in name and os.sep not in name:
+        path_match = shutil.which(name)
+        searched.append(f"PATH:{name}")
+        if path_match:
+            return BridgeClientResolution(path_match, searched, name)
+    for candidate in bridge_client_candidates(name, cwd=cwd):
+        searched.append(str(candidate))
+        if candidate.exists() and os.access(candidate, os.X_OK):
+            return BridgeClientResolution(str(candidate), searched, name)
+    return BridgeClientResolution(None, searched, name)
 
 
 def expand_path(value: str | os.PathLike[str] | None, default: str | None = None) -> Path:
@@ -346,6 +405,7 @@ def config_editor_metadata() -> dict[str, Any]:
             {
                 "title": "Workspace",
                 "description": "Core workspace and launch behavior.",
+                "defaultOpen": True,
                 "fields": [
                     {"path": "workspaceRoot", "label": "Workspace root", "control": "text", "placeholder": DEFAULT_WORKSPACE_ROOT},
                     {"path": "piBin", "label": "Pi command", "control": "text", "placeholder": "pi", "help": "Command launched inside tmux with exec. Default is pi; this is not pi-bridge."},
@@ -361,6 +421,7 @@ def config_editor_metadata() -> dict[str, Any]:
             {
                 "title": "Dashboard",
                 "description": "Dashboard display and refresh behavior.",
+                "defaultOpen": True,
                 "fields": [
                     {"path": "dashboard.defaultMode", "label": "Default mode", "control": "select", "options": [{"value": "list", "label": "List"}, {"value": "detail", "label": "Detail"}]},
                     {"path": "dashboard.refreshIntervalMs", "label": "Refresh interval ms", "control": "number", "min": 1},
@@ -375,6 +436,7 @@ def config_editor_metadata() -> dict[str, Any]:
             {
                 "title": "Bridge control",
                 "description": "pi-session-bridge must be loaded in the launched Pi session. The pi-bridge control client is resolved from PATH by default and is not the Pi launcher.",
+                "defaultOpen": True,
                 "fields": [
                     {"path": "bridge.discoveryTimeoutMs", "label": "Bridge discovery timeout ms", "control": "number", "min": 1, "help": "How long Hermes waits for the launched Pi session to appear in pi-session-bridge."},
                     {"path": "bridge.enabled", "label": "Bridge control enabled", "control": "checkbox"},
@@ -385,6 +447,7 @@ def config_editor_metadata() -> dict[str, Any]:
                 "title": "Advanced bridge control overrides",
                 "description": "Rare environment overrides. Leave blank/default to resolve pi-bridge from PATH.",
                 "advanced": True,
+                "defaultOpen": False,
                 "fields": [
                     {"path": "bridge.bin", "label": "Bridge client command override", "control": "text", "placeholder": DEFAULT_BRIDGE_BIN, "defaultValue": DEFAULT_BRIDGE_BIN, "omitWhenDefault": True, "clearWhenDefault": True, "blankAsNull": True, "help": "Advanced only. This control client talks to an already running Pi session; it does not launch Pi. Leave as pi-bridge to resolve from PATH without saving an override."},
                     {"path": "bridge.extensionOverride", "label": "Session bridge extension override", "control": "text", "placeholder": "Optional", "blankAsNull": True, "help": "Advanced only. Leave blank unless a non-default pi-session-bridge extension identity is required."},
@@ -393,6 +456,7 @@ def config_editor_metadata() -> dict[str, Any]:
             {
                 "title": "Fallback and compatibility",
                 "description": "Degraded transport and migration-window behavior.",
+                "defaultOpen": True,
                 "fields": [
                     {"path": "compatibility.compatibilityWindow", "label": "Compatibility window", "control": "text", "placeholder": "migration"},
                     {"path": "fallback.enabled", "label": "Fallback enabled", "control": "checkbox"},

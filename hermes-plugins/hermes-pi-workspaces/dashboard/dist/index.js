@@ -314,12 +314,13 @@
   }
 
   function ConfigSection(props) {
-    return h("div", { className: "space-y-3 rounded-lg border border-border p-3" },
-      h("div", null,
+    const open = props.defaultOpen !== false;
+    return h("details", { className: "rounded-lg border border-border p-3", open: open },
+      h("summary", { className: "cursor-pointer space-y-1" },
         h("div", { className: "font-medium" }, props.title),
         props.description ? h("p", { className: "text-xs text-muted-foreground" }, props.description) : null
       ),
-      props.children
+      h("div", { className: "mt-3 space-y-3" }, props.children)
     );
   }
 
@@ -365,7 +366,7 @@
       const primary = fields.filter(function (field) { return field.control !== "checkbox" && field.control !== "textarea"; });
       const textareas = fields.filter(function (field) { return field.control === "textarea"; });
       const checks = fields.filter(function (field) { return field.control === "checkbox"; });
-      return h(ConfigSection, { key: section.title || sectionIndex, title: section.title || "Config", description: section.description || "" },
+      return h(ConfigSection, { key: section.title || sectionIndex, title: section.title || "Config", description: section.description || "", defaultOpen: section.defaultOpen },
         primary.length ? h("div", { className: "grid gap-3 md:grid-cols-2" }, primary.map(renderField)) : null,
         textareas.map(renderField),
         checks.length ? h("div", { className: "grid gap-2 md:grid-cols-2" }, checks.map(renderField)) : null

@@ -109,7 +109,7 @@ The plugin creates and manages:
 - inline prompt records in metadata/history, with `.pepito/prompts/*.md` artifacts only for explicit debug/audit callers
 - default tmux session and Pi command launch unless `tmux=false`/`tmuxEnabled=false` and `launch_pi=false`/`launchPiDefault=false` opt out
 - runtime snapshots from tmux/bridge/result evidence
-- pi-bridge-first control outcomes using the PATH-resolved control client unless advanced `bridge.bin` overrides it
+- pi-bridge-first control outcomes using the PATH-resolved control client or known local install locations unless advanced `bridge.bin` overrides it
 - explicit degraded/manual fallback outcomes
 - dashboard plugin manifest/API/bundle registration and route list
 - dashboard plugin Node VM registration and render smoke for available, unavailable, degraded, and prompt actions

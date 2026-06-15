@@ -190,6 +190,7 @@ function flatten(node, out = []) {
 }
 function textOf(node) { return flatten(node, []).filter((item) => typeof item === 'string').join(' '); }
 function buttons(node) { return flatten(node, []).filter((item) => item && item.type === 'button'); }
+function detailsNodes(node) { return flatten(node, []).filter((item) => item && item.type === 'details'); }
 const fixtureData = {
   items: [{
     taskRef: 't1', state: 'waiting', sessionState: 'active', taskState: 'waiting', workspacePath: '/tmp/ws/t1', stateReason: 'waiting for input', degraded: true,
@@ -214,18 +215,21 @@ const editorFixture = {
   sections: [{
     title: 'Workspace',
     description: 'Core workspace and launch behavior.',
+    defaultOpen: true,
     fields: [
       { path: 'workspaceRoot', label: 'Workspace root', control: 'text', placeholder: '~/pepito/workspaces' },
       { path: 'projectRoots', label: 'Project roots', control: 'textarea', rows: 5, placeholder: '/home/you/projects\\n/home/you/other-projects', help: 'One root per line.' }
     ]
   }, {
     title: 'Bridge control',
+    defaultOpen: true,
     fields: [
       { path: 'bridge.enabled', label: 'Bridge control enabled', control: 'checkbox' }
     ]
   }, {
     title: 'Advanced bridge control overrides',
     advanced: true,
+    defaultOpen: false,
     fields: [
       { path: 'bridge.bin', label: 'Bridge client command override', control: 'text', placeholder: 'pi-bridge', defaultValue: 'pi-bridge', omitWhenDefault: true, clearWhenDefault: true, blankAsNull: true }
     ]
@@ -262,6 +266,9 @@ const sandbox = {
   for (const expected of ['abort (unavailable)', 'semantic abort unsupported', 'send (degraded)', 'follow-up (degraded)', 'steer (unavailable)', 'steer unavailable', 'requires active tmux', 'Workspace root', 'Project roots', 'Advanced settings', 'Advanced bridge control overrides', 'Sanitized JSON payload preview']) {
     if (!renderedText.includes(expected)) throw new Error(`missing rendered text: ${expected}\n${renderedText}`);
   }
+  const sectionDetails = detailsNodes(tree);
+  if (!sectionDetails.some((node) => textOf(node).includes('Workspace') && node.props.open === true)) throw new Error('workspace config section should be collapsible and expanded by default');
+  if (!sectionDetails.some((node) => textOf(node).includes('Advanced settings') && node.props.open !== true)) throw new Error('advanced settings wrapper should be collapsible and collapsed by default');
   const promptInput = flatten(tree, []).find((item) => item && item.type === 'input' && item.props.placeholder === 'Prompt for send/follow-up/steer');
   if (!promptInput) throw new Error('missing prompt action input');
   const rootsTextarea = flatten(tree, []).find((item) => item && item.type === 'textarea' && item.props.placeholder === '/home/you/projects\\n/home/you/other-projects');
@@ -386,6 +393,7 @@ const sandbox = {
             deterministic_workspace_root = tmp / "deterministic-workspaces"
             original_run = module.workspace_manager.run
             original_which = module.workspace_manager.shutil.which
+            original_config_which = module.config.shutil.which
             original_bridge_run = module.transports.subprocess.run
             expected_bridge_cwd = str(deterministic_workspace_root / "deterministic-case" / "case-repo")
             tmux_calls = []
@@ -411,7 +419,7 @@ const sandbox = {
                     return original_run(command, cwd=cwd, timeout=timeout, allow_failure=allow_failure)
 
                 def fake_bridge_run(command, **kwargs):
-                    if command and command[0] == "pi-bridge":
+                    if command and str(command[0]).endswith("pi-bridge"):
                         bridge_calls.append({"command": command, "input": kwargs.get("input")})
                         launch_events.append(("bridge", command))
                         if command[1] == "list":
@@ -421,6 +429,7 @@ const sandbox = {
                     return original_bridge_run(command, **kwargs)
 
                 module.workspace_manager.shutil.which = fake_which
+                module.config.shutil.which = fake_which
                 module.workspace_manager.run = fake_run
                 module.transports.subprocess.run = fake_bridge_run
                 deterministic_create = json.loads(
@@ -460,6 +469,7 @@ const sandbox = {
             finally:
                 module.workspace_manager.run = original_run
                 module.workspace_manager.shutil.which = original_which
+                module.config.shutil.which = original_config_which
                 module.transports.subprocess.run = original_bridge_run
             assert deterministic_create["success"] is True, deterministic_create
             assert deterministic_create["data"]["projectResolution"]["match"] == "key", deterministic_create
@@ -473,7 +483,7 @@ const sandbox = {
             assert deterministic_open["success"] is True and deterministic_open["data"]["action"] == "open", deterministic_open
             assert [call["command"][1] for call in bridge_calls] == ["list", "request", "list", "request", "list", "request"], bridge_calls
             request_payloads = [json.loads(call["input"]) for call in bridge_calls if call["command"][1] == "request"]
-            assert all(call["command"] == ["pi-bridge", "request", "--pid", "4242", "-"] for call in bridge_calls if call["command"][1] == "request"), bridge_calls
+            assert all(call["command"] == ["/fake/bin/pi-bridge", "request", "--pid", "4242", "-"] for call in bridge_calls if call["command"][1] == "request"), bridge_calls
             assert request_payloads == [
                 {"type": "prompt", "message": "deterministic launch", "deliverAs": "auto"},
                 {"type": "prompt", "message": "deterministic reuse", "deliverAs": "auto"},
@@ -639,8 +649,8 @@ const sandbox = {
             bridge_section = next((section for section in editor.get("sections", []) if section.get("title") == "Bridge control"), {})
             advanced_bridge_section = next((section for section in editor.get("sections", []) if section.get("title") == "Advanced bridge control overrides"), {})
             assert pi_field and pi_field.get("label") == "Pi command" and "not pi-bridge" in pi_field.get("help", ""), pi_field
-            assert all(field.get("path") != "bridge.bin" for field in bridge_section.get("fields", [])), bridge_section
-            assert advanced_bridge_section.get("advanced") is True, advanced_bridge_section
+            assert bridge_section.get("defaultOpen") is True and all(field.get("path") != "bridge.bin" for field in bridge_section.get("fields", [])), bridge_section
+            assert advanced_bridge_section.get("advanced") is True and advanced_bridge_section.get("defaultOpen") is False, advanced_bridge_section
             assert bridge_bin_field and bridge_bin_field in advanced_bridge_section.get("fields", []) and "does not launch Pi" in bridge_bin_field.get("help", ""), bridge_bin_field
             assert bridge_bin_field.get("omitWhenDefault") is True and bridge_bin_field.get("clearWhenDefault") is True and bridge_bin_field.get("blankAsNull") is True, bridge_bin_field
             extension_field = next((field for field in editor_fields if field.get("path") == "bridge.extensionOverride"), None)
@@ -1045,6 +1055,45 @@ const sandbox = {
             assert outcome.status == "unavailable" and "requires verified cwd" in " ".join(outcome.diagnostics), outcome
             unknown_caps = module.controls.capabilities_for_snapshot({"workspaceState": "ready", "sessionState": "inactive", "taskState": "unknown", "metadata": {"taskRef": "x"}, "bridge": {"status": "unknown"}, "tmux": {"cwdStatus": "unknown"}}, {"fallback": {"allowTmuxSendKeys": False}})
             assert unknown_caps["actions"]["send"]["transport"] == "manual" and unknown_caps["actions"]["send"]["degraded"] is True, unknown_caps
+            active_task_state = module.runtime_state.task_state_from_evidence({}, "active", {"status": "live"}, [], None)
+            assert active_task_state[0] == "running" and "live Pi session detected" in active_task_state[1] and "terminal result" not in active_task_state[1], active_task_state
+
+            saved_config_which = module.config.shutil.which
+            try:
+                module.config.shutil.which = lambda name: None
+                missing_bridge_config = module.config.resolve_config({"workspaceRoot": str(matrix_root), "bridge": {"enabled": True, "bin": "missing-bridge-client"}})
+                missing_bridge = module.runtime_state.inspect_bridge(tmp, {"taskRef": "missing-bridge", "taskWorkspacePath": str(tmp), "repos": []}, missing_bridge_config)
+                assert missing_bridge["status"] == "unavailable" and missing_bridge["diagnostics"][0]["message"].startswith("bridge client not found") and "PATH:missing-bridge-client" in missing_bridge["diagnostics"][0]["searched"], missing_bridge
+                missing_transport = module.transports.PiBridgeTransport(missing_bridge_config).send({"taskRef": "missing-bridge", "taskWorkspacePath": str(tmp), "repos": []}, "prompt", "send")
+                assert missing_transport.status == "unavailable" and "bridge client not found" in " ".join(missing_transport.diagnostics), missing_transport
+                local_bridge = tmp / "bridge-project" / ".pi" / "bin" / "pi-bridge"
+                local_bridge.parent.mkdir(parents=True)
+                local_bridge.write_text("#!/usr/bin/env sh\n", encoding="utf8")
+                local_bridge.chmod(local_bridge.stat().st_mode | stat.S_IXUSR)
+                bridge_project = tmp / "bridge-project"
+                resolved_local_bridge = module.config.resolve_bridge_client("pi-bridge", cwd=bridge_project)
+                assert resolved_local_bridge.command == str(local_bridge), resolved_local_bridge
+                repo_local_config = module.config.resolve_config({"workspaceRoot": str(matrix_root), "bridge": {"enabled": True, "bin": "pi-bridge"}})
+                repo_local_metadata = {"taskRef": "repo-local-bridge", "taskWorkspacePath": str(matrix_root / "repo-local-bridge"), "repos": [{"worktreePath": str(bridge_project)}]}
+                repo_local_bridge = module.runtime_state.inspect_bridge(matrix_root / "repo-local-bridge", repo_local_metadata, repo_local_config)
+                assert repo_local_bridge["status"] == "unknown" and "bridge target discovery" in repo_local_bridge["diagnostics"][0]["message"], repo_local_bridge
+                saved_transport_run = module.transports.subprocess.run
+                try:
+                    def fake_repo_local_bridge_run(command, **kwargs):
+                        assert command[0] == str(local_bridge), command
+                        if command[1] == "list":
+                            return subprocess.CompletedProcess(command, 0, json.dumps([{"pid": 8181, "cwd": str(bridge_project), "alive": True, "socketExists": True, "stale": False}]), "")
+                        if command[1] == "request":
+                            return subprocess.CompletedProcess(command, 0, "repo-local-corr", "")
+                        return subprocess.CompletedProcess(command, 2, "", "unexpected command")
+
+                    module.transports.subprocess.run = fake_repo_local_bridge_run
+                    repo_local_outcome = module.transports.PiBridgeTransport(repo_local_config).send(repo_local_metadata, "repo local prompt", "send")
+                    assert repo_local_outcome.status == "sent" and repo_local_outcome.correlationId == "repo-local-corr", repo_local_outcome
+                finally:
+                    module.transports.subprocess.run = saved_transport_run
+            finally:
+                module.config.shutil.which = saved_config_which
 
             saved_run = module.runtime_state.run
             saved_which = module.runtime_state.shutil.which

@@ -13,7 +13,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .config import WorkspaceConfig
+from .config import WorkspaceConfig, bridge_lookup_cwd, resolve_bridge_client
 from .workspace_manager import now, run
 
 
@@ -41,16 +41,17 @@ class PiBridgeTransport:
     def send(self, metadata: dict[str, Any], prompt_text: str, kind: str) -> TransportOutcome:
         if not self.config.bridge.enabled:
             return TransportOutcome("unavailable", self.name, diagnostics=["bridge disabled by config"])
-        if shutil.which(self.config.bridge.bin) is None:
-            return TransportOutcome("unavailable", self.name, diagnostics=[f"{self.config.bridge.bin} binary not found"])
+        bridge_client = resolve_bridge_client(self.config.bridge.bin, cwd=bridge_target_cwd(metadata))
+        if not bridge_client.found:
+            return TransportOutcome("unavailable", self.name, diagnostics=[f"bridge client not found: {bridge_client.configured}; searched: {', '.join(bridge_client.searched)}"])
         timeout = max(1, int(self.config.bridge.discoveryTimeoutMs / 1000))
-        target, diagnostics = self._wait_for_target(metadata, timeout)
+        target, diagnostics = self._wait_for_target(metadata, timeout, bridge_client.command or self.config.bridge.bin)
         if target is None:
             return TransportOutcome("unavailable", self.name, diagnostics=diagnostics)
         pid = target.get("pid")
         if not pid:
             return TransportOutcome("unavailable", self.name, diagnostics=[*diagnostics, "bridge target did not expose a pid"])
-        command = [self.config.bridge.bin, "request", "--pid", str(pid), "-"]
+        command = [bridge_client.command or self.config.bridge.bin, "request", "--pid", str(pid), "-"]
         request = json.dumps({"type": request_type(kind), "message": prompt_text, "deliverAs": "auto"})
         try:
             completed = subprocess.run(command, input=request, text=True, capture_output=True, timeout=timeout, check=False)
@@ -61,11 +62,11 @@ class PiBridgeTransport:
             return TransportOutcome("sent", self.name, confirmed=not self.config.bridge.requireAckForInteractiveControls, correlationId=text or None)
         return TransportOutcome("failed", self.name, diagnostics=[completed.stderr.strip() or completed.stdout.strip() or f"bridge exit {completed.returncode}; command={' '.join(command)}; stdout={completed.stdout.strip()}; stderr={completed.stderr.strip()}"])
 
-    def _wait_for_target(self, metadata: dict[str, Any], timeout: int) -> tuple[dict[str, Any] | None, list[str]]:
-        target_cwd = str((metadata.get("repos") or [{}])[0].get("worktreePath") or metadata.get("taskWorkspacePath") or "")
+    def _wait_for_target(self, metadata: dict[str, Any], timeout: int, bridge_bin: str) -> tuple[dict[str, Any] | None, list[str]]:
+        target_cwd = bridge_target_cwd(metadata)
         deadline = time.monotonic() + timeout
         last_error = "bridge target not found"
-        command = [self.config.bridge.bin, "list", "--json"]
+        command = [bridge_bin, "list", "--json"]
         while True:
             try:
                 completed = subprocess.run(command, text=True, capture_output=True, timeout=timeout, check=False)
@@ -86,6 +87,10 @@ class PiBridgeTransport:
             if time.monotonic() >= deadline:
                 return None, [last_error]
             time.sleep(0.1)
+
+
+def bridge_target_cwd(metadata: dict[str, Any]) -> str:
+    return str(bridge_lookup_cwd(metadata) or "")
 
 
 def bridge_session_matches(item: Any, target_cwd: str) -> bool:
