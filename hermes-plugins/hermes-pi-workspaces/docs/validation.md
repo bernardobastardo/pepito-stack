@@ -1,8 +1,6 @@
 # Validation notes
 
-Updated for Hermes-owned workspace control/dashboard migration on 2026-06-10.
-
-Validated from Hermes Kanban task `t_cc3f2ebf` on 2026-06-09.
+Updated after removing task-board-specific coupling from Hermes Pi Workspaces.
 
 ## Environment checks
 
@@ -20,11 +18,13 @@ Run from the repository root:
 
 ```bash
 python -m compileall -q hermes-plugins/hermes-pi-workspaces
-(cd hermes-plugins/hermes-pi-workspaces && python verify_plugin.py)
+python hermes-plugins/hermes-pi-workspaces/verify_plugin.py
 node scripts/verify-vstack-migration.mjs
 ```
 
-Result:
+Successful `verify_plugin.py` validation is indicated by a zero exit code and the final JSON result. Dashboard API error-probe tracebacks and `*_pi_bridge_prompt: ok` marker lines may appear before the final JSON as intentional smoke-test coverage.
+
+Expected final JSON from `verify_plugin.py`:
 
 ```json
 {
@@ -33,7 +33,6 @@ Result:
     "pi_workspace_config_set",
     "pi_workspace_config_validate",
     "pi_workspace_create",
-    "pi_workspace_create_for_kanban",
     "pi_workspace_list",
     "pi_workspace_state",
     "pi_workspace_send",
@@ -54,61 +53,40 @@ Result:
 }
 ```
 
-`verify_plugin.py` loads the plugin with a fake Hermes context, verifies all tools register in the `pi_workspaces` toolset and `plugin.yaml`, verifies dashboard plugin assets (`dashboard/manifest.json`, `dashboard/dist/index.js`, `dashboard/plugin_api.py`) plus manifest/plugin name/version parity, runs Node VM smoke tests to prove the bundle registers and renders `hermes-pi-workspaces` controls from fixture capability maps, asserts dashboard plugin API route paths, creates a temporary git repo, creates Hermes-owned branches/worktrees, checks config get/validate/set persistence and source diagnostics, rejects unknown and reserved config fields inside explicit config payloads, verifies explicit validate/save scope requirements, verifies project-scoped list/action cwd propagation, verifies idempotent replay and durable history artifacts, exercises bridge/manual fallback outcomes, confirms unsupported abort remains unavailable, rebuilds dashboard projections/actions, verifies legacy YAML metadata compatibility, exercises the Kanban task-id path, and skips task-orchestrator adapter checks when that optional package is absent.
+`verify_plugin.py` loads the plugin with a fake Hermes context, verifies all tools register in the `pi_workspaces` toolset and `plugin.yaml`, verifies dashboard plugin assets (`dashboard/manifest.json`, `dashboard/dist/index.js`, `dashboard/plugin_api.py`) plus manifest/plugin name/version parity, runs Node VM smoke tests to prove the bundle registers and renders `hermes-pi-workspaces` controls from fixture capability maps, asserts dashboard plugin API route paths, creates a temporary git repo, creates Hermes-owned branches/worktrees, checks config get/validate/set persistence and source diagnostics, rejects unknown and reserved config fields inside explicit config payloads, verifies explicit validate/save scope requirements, verifies project-scoped list/action cwd propagation, verifies idempotent replay and durable history artifacts, exercises bridge/manual fallback outcomes, confirms unsupported abort remains unavailable, rebuilds dashboard projections/actions, verifies legacy YAML metadata compatibility, and skips task-orchestrator adapter checks when that optional package is absent.
 
 ## Manual Hermes tool validation
 
-A temporary git repo was created under:
+Use the generic workspace creation tool for live validation:
+
+1. `pi_workspace_create(taskRef="t_example001", repos=[...], workspaceRoot=..., tmuxEnabled=false, launchPiDefault=false)`
+2. `pi_workspace_state(taskRef="t_example001", workspaceRoot=...)`
+3. `pi_workspace_list(workspaceRoot=...)`
+4. `pi_workspace_follow_up(taskRef="t_example001", prompt=...)`
+5. `pi_workspace_history(taskRef="t_example001", workspaceRoot=...)`
+
+Expected state for the generic path:
 
 ```text
-/home/bernat/.hermes/kanban/workspaces/t_cc3f2ebf/validation/demo-project/repo
-```
-
-The repo contains `pepito.toml` with `project.key = "validation"` and `workspace.default_branch = "main"`.
-
-The live Hermes plugin tools were then exercised:
-
-1. `pi_workspace_create_for_kanban(repos=[...], workspace_root=..., tmux=false, launch_pi=false)`
-2. `pi_workspace_state(task_id="t_cc3f2ebf", workspace_root=...)`
-3. `pi_workspace_list(workspace_root=...)`
-4. `pi_workspace_follow_up(task_id="t_cc3f2ebf", prompt=...)`
-5. `pi_workspace_history(task_id="t_cc3f2ebf")`
-
-Observed state for the Kanban path:
-
-```text
-taskRef: t_cc3f2ebf
-workspaceRoot: /home/bernat/.hermes/kanban/workspaces/t_cc3f2ebf/validation/workspaces
-taskWorkspacePath: /home/bernat/.hermes/kanban/workspaces/t_cc3f2ebf/validation/workspaces/t_cc3f2ebf
+taskRef: t_example001
 metadata: .pepito-workspace.yaml kind=pepito-workspace
-branch: t_cc3f2ebf
-worktree: .../validation/workspaces/t_cc3f2ebf/repo
+branch: t_example001
+worktree: <workspaceRoot>/t_example001/<repo_id>
 worktreeExists: true
-tmux.enabled: false
-follow-up prompt: .pepito/prompts/<timestamp>-follow-up.md
-```
-
-Git independently confirmed that the Hermes task id was used directly as the branch/worktree id:
-
-```text
-worktree .../validation/demo-project/repo
-branch refs/heads/main
-
-worktree .../validation/workspaces/t_cc3f2ebf/repo
-branch refs/heads/t_cc3f2ebf
+tmux.enabled: false when tmuxEnabled=false and launchPiDefault=false
 ```
 
 ## Ownership boundary verified
 
 The plugin creates and manages:
 
-- workspace directory under the configured `workspace_root`
-- git branch named with the Hermes task id
-- git worktree under `<workspace_root>/<task_id>/<repo_id>`
+- workspace directory under the configured `workspaceRoot`
+- git branch named with the caller-provided `taskRef`/`task_id`
+- git worktree under `<workspaceRoot>/<taskRef>/<repo_id>`
 - `.pepito-workspace.yaml` metadata
 - inline prompt records in metadata/history, with `.pepito/prompts/*.md` artifacts only for explicit debug/audit callers
-- default tmux session and Pi command launch unless `tmux=false`/`tmuxEnabled=false` and `launch_pi=false`/`launchPiDefault=false` opt out
-- runtime snapshots from tmux/bridge/result evidence
+- visible runtime launch selection and Pi command launch unless `tmux=false`/`tmuxEnabled=false` and `launch_pi=false`/`launchPiDefault=false` opt out
+- runtime snapshots from tmux metadata/liveness/cwd evidence plus bridge/result evidence
 - pi-bridge-first control outcomes using the standard runtime `pi-bridge` tool with manual/degraded fallback when unavailable
 - explicit degraded/manual fallback outcomes
 - dashboard plugin manifest/API/bundle registration and route list
@@ -120,7 +98,7 @@ No Pi-side `pi-workspace` CLI is involved in workspace creation. Pi remains only
 
 ## Dashboard plugin diagnostics
 
-Read-only dashboard diagnostics used during review-fix validation:
+Read-only dashboard diagnostics used during validation:
 
 ```bash
 hermes dashboard --status
@@ -130,10 +108,4 @@ curl -s http://127.0.0.1:9119/api/dashboard/plugins
 # Public plugin list. If `hermes-pi-workspaces` is absent after adding `dashboard/manifest.json`, restart `hermes dashboard` or call authenticated `/api/dashboard/plugins/rescan` from an active dashboard session.
 ```
 
-The rescan endpoint requires dashboard session auth and returned HTTP 401 when called without the session token. This is expected for an unauthenticated shell probe.
-
-## Fixes applied during validation
-
-- Validation found one minor behavior mismatch: passing a prompt with `tmux=false` and `launch_pi=false` still opened a tmux shell because prompt presence alone triggered `launch_tmux()`.
-  Fixed in `workspace_manager.py`: inline prompt records are written without default prompt artifacts, and tmux/Pi launch only happens when defaults or explicit flags request it. `verify_plugin.py` asserts that explicit no-tmux/no-launch opt-out keeps `tmux.enabled == false` while omitted flags launch Pi and bridge-send the prompt by default.
-- Root task validation found legacy Pi-side `.pepito-workspace.yaml` files under `/home/bernat/pepito/workspaces` were real YAML, while the Hermes plugin only parsed JSON-formatted metadata. `workspace_manager.py` now reads both JSON and YAML metadata and normalizes YAML timestamps before JSON tool responses; `verify_plugin.py` covers this compatibility path.
+The rescan endpoint requires dashboard session auth and returns HTTP 401 when called without the session token. This is expected for an unauthenticated shell probe.

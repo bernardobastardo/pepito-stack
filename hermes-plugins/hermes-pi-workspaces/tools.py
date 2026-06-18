@@ -2,7 +2,7 @@
 
 Unlike the old Pi-side workspace extension, this plugin owns the
 workspace control plane inside Hermes: discovery, worktree/branch creation,
-metadata, default tmux/Pi launch, status/history/result, and cleanup.
+metadata, visible runtime/Pi launch, status/history/result, and cleanup.
 """
 
 from __future__ import annotations
@@ -43,26 +43,6 @@ def _handle_errors(fn: Callable[[dict[str, Any]], dict[str, Any]], args: dict[st
         )
 
 
-def _env_string(key: str) -> str | None:
-    import os
-
-    value = os.environ.get(key)
-    if value is None or not value.strip():
-        return None
-    return value.strip()
-
-
-def _create_for_kanban(args: dict[str, Any]) -> dict[str, Any]:
-    enriched = dict(args)
-    enriched.setdefault("task_id", _env_string("HERMES_KANBAN_TASK"))
-    enriched.setdefault("cwd", _env_string("HERMES_KANBAN_WORKSPACE"))
-    enriched.setdefault("requested_by", "hermes-kanban")
-    enriched.setdefault("request_id", _env_string("HERMES_KANBAN_RUN_ID") or enriched.get("task_id"))
-    if not enriched.get("task_id"):
-        raise wm.WorkspaceValidationError("task_id is required outside a Hermes Kanban worker")
-    return wm.create_workspace(enriched)
-
-
 def _handler(fn: Callable[[dict[str, Any]], dict[str, Any]]) -> Callable[..., str]:
     def wrapped(args: dict[str, Any], **kwargs: Any) -> str:
         del kwargs
@@ -76,7 +56,6 @@ TOOLS = [
     {"name": "pi_workspace_config_set", "schema": schemas.PI_WORKSPACE_CONFIG_SET, "handler": _handler(config_tools.config_set)},
     {"name": "pi_workspace_config_validate", "schema": schemas.PI_WORKSPACE_CONFIG_VALIDATE, "handler": _handler(config_tools.config_validate)},
     {"name": "pi_workspace_create", "schema": schemas.PI_WORKSPACE_CREATE, "handler": _handler(wm.create_workspace)},
-    {"name": "pi_workspace_create_for_kanban", "schema": schemas.PI_WORKSPACE_CREATE_FOR_KANBAN, "handler": _handler(_create_for_kanban)},
     {"name": "pi_workspace_list", "schema": schemas.PI_WORKSPACE_LIST, "handler": _handler(wm.list_workspaces)},
     {"name": "pi_workspace_state", "schema": schemas.PI_WORKSPACE_STATE, "handler": _handler(wm.state_workspace)},
     {"name": "pi_workspace_send", "schema": schemas.PI_WORKSPACE_SEND, "handler": _handler(lambda args: wm.prompt_command(args, "send"))},

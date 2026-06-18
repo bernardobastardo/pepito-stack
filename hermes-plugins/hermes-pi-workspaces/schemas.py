@@ -17,9 +17,10 @@ COMMON_CONFIG_PROPS = {
     "workspaceRoot": {"type": "string", "description": "Canonical workspace root. Default: ~/pepito/workspaces or settings.json."},
     "projectRoots": {"type": "array", "items": {"type": "string"}, "description": "Canonical root directories to scan for pepito.toml git repos."},
     "reuseExisting": {"type": "boolean", "description": "Canonical reuse policy. Default true."},
-    "tmuxEnabled": {"type": "boolean", "description": "Canonical tmux enablement. Default true; set false to opt out when Pi launch is also false/omitted."},
+    "tmuxEnabled": {"type": "boolean", "description": "Canonical visible-runtime enablement. Default true; set false to opt out when Pi launch is also false/omitted."},
+    "runtimeSelection": {"type": "string", "enum": ["auto", "tmux", "herdr"], "description": "Visible runtime selector. Default auto prefers Herdr when HERDR_ENV=1 or HERDR_SOCKET_PATH is set and the herdr CLI is available, otherwise tmux."},
     "launchPiDefault": {"type": "boolean", "description": "Canonical Pi launch default. Default true; set false to create/open the workspace without launching Pi."},
-    "piBin": {"type": "string", "description": "Canonical Pi command launched inside tmux with exec. Default PI_BIN or pi. This is not pi-bridge."},
+    "piBin": {"type": "string", "description": "Canonical Pi command launched inside the selected visible runtime; tmux/Herdr use exec. Default PI_BIN or pi. This is not pi-bridge."},
     "piCommand": {"type": "string", "description": "Compatibility alias for piBin/Pi command."},
     "commandTimeoutMs": {"type": "integer", "description": "Canonical command timeout in milliseconds."},
     "maxDiscoveryDepth": {"type": "integer", "description": "Canonical repo discovery depth."},
@@ -32,7 +33,7 @@ COMMON_CONFIG_PROPS = {
     "workspace_root": {"type": "string", "description": "Compatibility alias for workspaceRoot."},
     "project_roots": {"type": "array", "items": {"type": "string"}, "description": "Compatibility alias for projectRoots."},
     "reuse": {"type": "boolean", "description": "Compatibility alias for reuseExisting."},
-    "tmux": {"type": "boolean", "description": "Compatibility alias for tmuxEnabled/requested tmux session."},
+    "tmux": {"type": "boolean", "description": "Compatibility alias for tmuxEnabled/requested visible runtime session."},
     "launch_pi": {"type": "boolean", "description": "Compatibility alias for launchPiDefault/requested Pi launch."},
     "pi_bin": {"type": "string", "description": "Compatibility alias for piBin/Pi command."},
     "timeout": {"type": "integer", "description": "Compatibility timeout alias in seconds or milliseconds."},
@@ -44,10 +45,10 @@ COMMON_CREATE_PROPS = {
     "projectKey": {"type": "string", "description": "Canonical project key from pepito.toml [project].key. Matching is case-insensitive; if no key matches, the tool falls back to [project].name. Optional when repos are explicit."},
     "project_key": {"type": "string", "description": "Compatibility alias for projectKey."},
     "repos": REPOS,
-    "prompt": {"type": "string", "description": "Initial prompt text for the workspace. By default Hermes creates tmux, launches Pi, waits for bridge registration, and sends this text inline through bridge control."},
+    "prompt": {"type": "string", "description": "Initial prompt text for the workspace. By default Hermes creates the selected visible runtime, launches Pi, waits for bridge registration, and sends this text inline through bridge control."},
     "prompt_file": {"type": "string", "description": "Explicit debug/audit prompt source file to read into the inline prompt. Normal sends do not require or create .md prompt files."},
-    "cwd": {"type": "string", "description": "Caller cwd/launch context, defaulting to HERMES_KANBAN_WORKSPACE in Kanban workers."},
-    "requested_by": {"type": "string", "description": "External caller identity, e.g. hermes, hermes-kanban, jira."},
+    "cwd": {"type": "string", "description": "Caller cwd/launch context for resolving project-scoped configuration."},
+    "requested_by": {"type": "string", "description": "External caller identity, e.g. hermes, jira, or another orchestrator."},
     "request_id": {"type": "string", "description": "Idempotency/correlation id for the external request."},
     "baseBranch": {"type": "string", "description": "Canonical git base branch/ref."},
     "base_branch": {"type": "string", "description": "Compatibility alias for baseBranch."},
@@ -59,13 +60,7 @@ COMMON_CREATE_PROPS = {
 
 PI_WORKSPACE_CREATE = {
     "name": "pi_workspace_create",
-    "description": "Deterministically resolve configured projectRoots, read pepito.toml internally, create/reuse worktrees and branches, then create tmux, launch the Pi command, and send any prompt inline through the standard pi-bridge runtime protocol when available. AI callers should only call this tool; legacy skills/manual find/read/tmux steps are not part of this path.",
-    "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS},
-}
-
-PI_WORKSPACE_CREATE_FOR_KANBAN = {
-    "name": "pi_workspace_create_for_kanban",
-    "description": "Create/manage a native Hermes workspace for the current Hermes Kanban task using shared WorkspaceConfig.",
+    "description": "Deterministically resolve configured projectRoots, read pepito.toml internally, create/reuse worktrees and branches, then create the selected visible runtime, launch the Pi command, and send any prompt inline through the standard pi-bridge runtime protocol when available. AI callers should only call this tool; legacy skills/manual find/read/tmux steps are not part of this path.",
     "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS},
 }
 
@@ -130,7 +125,7 @@ PI_WORKSPACE_CONFIG_SET = {
     "parameters": {"type": "object", "properties": {"scope": CONFIG_SCOPE, "cwd": COMMON_CREATE_PROPS["cwd"], "config": CONFIG_PAYLOAD, **COMMON_CONFIG_PROPS}},
 }
 
-DASHBOARD_ACTION = {"type": "string", "enum": ["send", "follow-up", "steer", "abort", "stop", "attach", "open", "clean", "inspect", "refresh"], "description": "Dashboard action. `open` launches/reuses tmux + Pi by default and can send payload.prompt inline through bridge."}
+DASHBOARD_ACTION = {"type": "string", "enum": ["send", "follow-up", "steer", "abort", "stop", "attach", "open", "clean", "inspect", "refresh"], "description": "Dashboard action. `open` launches/reuses the selected visible runtime + Pi by default and can send payload.prompt inline through bridge."}
 PI_WORKSPACE_DASHBOARD_LIST = {"name": "pi_workspace_dashboard_list", "description": "Return active/inactive/running/thinking/waiting/error dashboard projections.", "parameters": PI_WORKSPACE_LIST["parameters"]}
 PI_WORKSPACE_DASHBOARD_DETAIL = {"name": "pi_workspace_dashboard_detail", "description": "Return detail projection, diagnostics, history, and result for one workspace.", "parameters": PI_WORKSPACE_STATE["parameters"]}
 PI_WORKSPACE_DASHBOARD_REFRESH = {"name": "pi_workspace_dashboard_refresh", "description": "Refresh one workspace or the full dashboard projection.", "parameters": {"type": "object", "properties": {"taskRef": TASK_ID, "task_id": TASK_ID, **COMMON_CONFIG_PROPS}}}

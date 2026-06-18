@@ -2,7 +2,7 @@
 
 This module ports the core responsibilities that used to live in the Pi
 workspace extension into a Hermes plugin: repo discovery, branch and
-worktree creation/reuse, workspace metadata, inline prompt records, default tmux/Pi
+worktree creation/reuse, workspace metadata, inline prompt records, Herdr/tmux/Pi
 launch, and lifecycle/status operations.
 """
 
@@ -419,7 +419,7 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
     if not settings["enabled"]:
         return {"success": False, "error": "workspaces are disabled"}
 
-    task_source = args.get("task_id") or args.get("taskRef") or args.get("task") or os.environ.get("HERMES_KANBAN_TASK")
+    task_source = args.get("task_id") or args.get("taskRef") or args.get("task")
     if task_source is None:
         task_ref = validate_task_ref(normalize_slug(f"task-{int(time.time())}", "task"))
     else:

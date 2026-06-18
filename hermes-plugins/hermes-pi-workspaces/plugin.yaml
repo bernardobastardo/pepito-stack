@@ -8,7 +8,6 @@ provides_tools:
   - pi_workspace_config_set
   - pi_workspace_config_validate
   - pi_workspace_create
-  - pi_workspace_create_for_kanban
   - pi_workspace_list
   - pi_workspace_state
   - pi_workspace_send

@@ -102,7 +102,7 @@ class WorkspaceControlService:
                 "summary": f"open {launch.get('status')} for {metadata.get('taskRef')}",
             }
         path = snapshot.get("taskWorkspacePath")
-        return self._action_result("open", "manual-action-required", metadata, commands=[f"cd {path}"], reason="tmux/Pi launch unavailable")
+        return self._action_result("open", "manual-action-required", metadata, commands=[f"cd {path}"], reason="visible runtime/Pi launch unavailable")
 
     def clean(self, task_id: str, *, confirm: bool = False) -> dict[str, Any]:
         return wm.clean_workspace({**self.args, "task_id": task_id, "confirm": confirm})
@@ -143,9 +143,9 @@ def capabilities_for_snapshot(snapshot: dict[str, Any], config: dict[str, Any] |
             "follow-up": {"available": send_available, "transport": "bridge" if can_bridge else "tmux-fallback" if can_tmux else "manual", "degraded": not can_bridge},
             "steer": {"available": send_available and task_active, "reason": None if task_active else "steer requires a running/thinking/waiting task"},
             "abort": {"available": False, "reason": "semantic abort unsupported without bridge abort capability"},
-            "stop": {"available": bool(metadata.get("tmux", {}).get("sessionName")), "reason": "destructive session stop; separate from abort"},
+            "stop": {"available": bool(metadata.get("tmux", {}).get("sessionName")), "reason": "destructive tmux session stop; separate from abort"},
             "attach": {"available": session_active, "reason": None if session_active else "requires active or recoverable tmux session"},
-            "open": {"available": True, "reason": "launches or reuses the workspace tmux/Pi session"},
+            "open": {"available": True, "reason": "launches or reuses the workspace visible runtime/Pi session"},
             "clean": {"available": True, "reason": "requires confirm=true"},
         },
     }

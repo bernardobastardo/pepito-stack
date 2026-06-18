@@ -1,7 +1,7 @@
 """Hermes plugin for Pi/vstack workspaces.
 
 Hermes owns workspace creation/management here: repository discovery, task
-branches/worktrees, metadata, optional tmux/Pi launch, prompt artifacts, status,
+branches/worktrees, metadata, optional visible runtime/Pi launch, prompt artifacts, status,
 history, result, stop, and cleanup. Pi is only the runtime launched inside an
 already-created Hermes workspace.
 """

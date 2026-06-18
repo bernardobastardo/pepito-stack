@@ -24,7 +24,6 @@ Toolset: `pi_workspaces`
 - `pi_workspace_config_set`
 - `pi_workspace_config_validate`
 - `pi_workspace_create`
-- `pi_workspace_create_for_kanban`
 - `pi_workspace_list`
 - `pi_workspace_state`
 - `pi_workspace_send`
@@ -49,12 +48,12 @@ Owned by this Hermes plugin:
 - internal `pepito.toml` parsing and deterministic project matching without AI skill steps
 - explicit repo path handling via `repos`
 - workspace root resolution
-- task id / branch naming, using Hermes Kanban ids unchanged (`t_eef5f6f7`, etc.)
+- task id / branch naming from the caller-provided workspace task reference
 - git branch creation/reuse
 - git worktree creation/reuse
 - `.pepito-workspace.yaml` metadata
 - inline prompt records in workspace metadata/history, with explicit `.pepito/prompts/` files only for debug/audit callers
-- visible runtime session creation/reuse/stop, enabled by default with `runtimeSelection: auto` (Herdr when `HERDR_ENV=1`/`HERDR_SOCKET_PATH`, otherwise tmux)
+- visible runtime session creation/reuse, enabled by default with `runtimeSelection: auto` (Herdr when `HERDR_ENV=1`/`HERDR_SOCKET_PATH` and the `herdr` CLI is available, otherwise tmux); `stop` currently targets recorded tmux sessions
 - Pi command launch inside the created workspace by default (`pi` unless `piBin`/`piCommand` changes it); `pi-bridge` is only a control client after the Pi session registers through `pi-session-bridge`
 
 Not owned by Pi anymore:
@@ -62,9 +61,9 @@ Not owned by Pi anymore:
 - creating/managing workspace directories
 - creating branches/worktrees
 - authoritative metadata for workspaces
-- mapping Hermes Kanban task ids to workspace ids
+- mapping source-specific task systems into workspace ids
 
-Pi remains the runtime process that can be launched inside the Hermes-created workspace. The current workspace package is `hermes-pi-workspaces`; the legacy Pi workspace extension package is absent. Historical metadata and field aliases remain recognized for migration evidence during the migration window. Legacy AI skills such as `pi-hermes-vstack-integration` are not part of this workspace launch path; callers should invoke `pi_workspace_create`/`pi_workspace_create_for_kanban` with parameters and let the tool perform discovery, branch/worktree setup, tmux creation, and Pi launch.
+Pi remains the runtime process that can be launched inside the Hermes-created workspace. The current workspace package is `hermes-pi-workspaces`; the legacy Pi workspace extension package is absent. Historical metadata and field aliases remain recognized for migration evidence during the migration window. Legacy AI skills such as `pi-hermes-vstack-integration` are not part of this workspace launch path; callers should invoke `pi_workspace_create` with parameters and let the tool perform discovery, branch/worktree setup, runtime creation, and Pi launch.
 
 ## Create examples
 
@@ -89,19 +88,6 @@ Discovery by project key:
   "prompt": "Implementa la tarea..."
 }
 ```
-
-Hermes Kanban lane:
-
-```text
-Kanban task assigned to a Pi-backed Hermes profile
-  -> profile calls pi_workspace_create_for_kanban(...)
-  -> plugin uses HERMES_KANBAN_TASK as the workspace id
-  -> plugin creates branch/worktree/metadata
-  -> plugin optionally launches Pi in tmux
-  -> profile polls state/result/history and completes or blocks the Kanban task
-```
-
-Do not change Hermes Kanban task ids; use the Hermes id as the workspace id.
 
 ## Metadata
 
@@ -170,10 +156,10 @@ Canonical keys:
 - `workspaceRoot`: default `~/pepito/workspaces`
 - `projectRoots`: roots for repo discovery
 - `reuseExisting`: default `true`
-- `tmuxEnabled`: default `true`; set `false` to opt out when Pi launch is also false/omitted
-- `runtimeSelection`: `auto` (default), `tmux`, or `herdr`; `auto` prefers Herdr when `HERDR_ENV=1` or `HERDR_SOCKET_PATH` is set, otherwise tmux when available
+- `tmuxEnabled`: default `true`; legacy name for visible-runtime enablement; set `false` to opt out when Pi launch is also false/omitted
+- `runtimeSelection`: `auto` (default), `tmux`, or `herdr`; `auto` prefers Herdr when `HERDR_ENV=1` or `HERDR_SOCKET_PATH` is set and the `herdr` CLI is available, otherwise tmux when available
 - `launchPiDefault`: default `true`; set `false` to create/open without launching Pi
-- `piBin`: Pi launcher command executed in tmux with `exec`; default `pi`
+- `piBin`: Pi launcher command executed in the selected visible runtime; tmux and Herdr use `exec`; default `pi`
 - `commandTimeoutMs`: default `120000`
 - `maxDiscoveryDepth`: default `6`
 - `dashboard.enabled`, `dashboard.showInactive`, `dashboard.refreshRuntime`, etc.
@@ -185,7 +171,7 @@ Compatibility aliases such as `workspace_root`, `project_roots`, `reuse`, `tmux`
 
 ## Runtime control and fallback semantics
 
-Initial prompts and interactive controls (`send`, `follow-up`, `steer`) use the standard `pi-bridge` runtime tool after the default tmux launch starts the Pi command and the running Pi session appears in the `pi-session-bridge` registry/socket. Hermes resolves `pi-bridge` from the runtime environment, polls `pi-bridge list --json`, targets the matching session by `--pid`, and sends inline JSON with `pi-bridge request --pid <pid> -`; prompts are not sent as `@file` arguments. If the runtime tool or session is unavailable, Hermes records an unavailable bridge outcome and falls back to manual/degraded handling instead of asking for bridge path configuration.
+Initial prompts and interactive controls (`send`, `follow-up`, `steer`) use the standard `pi-bridge` runtime tool after the selected visible runtime starts the Pi command and the running Pi session appears in the `pi-session-bridge` registry/socket. Hermes resolves `pi-bridge` from the runtime environment, polls `pi-bridge list --json`, targets the matching session by `--pid`, and sends inline JSON with `pi-bridge request --pid <pid> -`; prompts are not sent as `@file` arguments. If the runtime tool or session is unavailable, Hermes records an unavailable bridge outcome and falls back to manual/degraded handling instead of asking for bridge path configuration.
 
 If bridge delivery is unavailable, Hermes only uses degraded tmux fallback when `fallback.enabled=true`, `fallback.allowTmuxSendKeys=true`, and the tmux pane cwd is verified when `fallback.requireVerifiedCwd=true`. Otherwise Hermes returns `manual-action-required`; manual fallback never claims bridge acknowledgement and does not make `.md` prompt files by default.
 
@@ -193,7 +179,7 @@ If bridge delivery is unavailable, Hermes only uses degraded tmux fallback when 
 
 ## Dashboard model and actions
 
-Dashboard projections are read-only and rebuildable from `.pepito-workspace.yaml`, `.pepito/history.jsonl`, `.pepito/result.json`, tmux liveness/cwd evidence, and optional `.pepito/bridge-state.json` evidence. They are not persisted as authoritative state.
+Dashboard projections are read-only and rebuildable from `.pepito-workspace.yaml`, `.pepito/history.jsonl`, `.pepito/result.json`, tmux metadata/liveness/cwd evidence, and optional `.pepito/bridge-state.json` evidence. They are not persisted as authoritative state.
 
 Dashboard item states include `active`, `inactive`, `running`, `thinking`, `waiting`, `error`, and `unknown`. Each item includes `stateReason`, diagnostics, degraded markers, `refreshedAt`, and action availability for `send`, `follow-up`, `steer`, `abort`, `stop`, `attach`, `open`, `clean`, `inspect`, and `refresh`.
 
@@ -217,14 +203,14 @@ Hermes reads compatible legacy `.pepito-workspace.yaml` records during the migra
 For a durable local install, copy the plugin into the active Hermes profile and enable it:
 
 ```bash
-src=/home/bernat/.hermes/kanban/workspaces/t_eef5f6f7/hermes-pi-workspaces
+src=/path/to/hermes-pi-workspaces
 dst=~/.hermes/plugins/hermes-pi-workspaces
 mkdir -p ~/.hermes/plugins
 cp -a "$src" "$dst"
 hermes plugins enable hermes-pi-workspaces
 ```
 
-For development, a symlink also works, but do not symlink from an ephemeral Kanban scratch workspace if you plan to archive/GC the task:
+For development, a symlink also works:
 
 ```bash
 mkdir -p ~/.hermes/plugins
@@ -250,6 +236,6 @@ python -m compileall -q hermes-plugins/hermes-pi-workspaces
 node scripts/verify-vstack-migration.mjs
 ```
 
-`verify_plugin.py` simulates Hermes package loading, registers the tools against a fake context, creates a temporary git repo, creates Hermes-owned workspaces/worktrees, checks legacy `task_id` payload compatibility, state/history/dashboard/control behavior, malformed bridge-state handling, inline bridge prompt delivery, optional task-orchestrator adapter loading when that package is present, and the Kanban task-id path.
+`verify_plugin.py` simulates Hermes package loading, registers the tools against a fake context, creates a temporary git repo, creates Hermes-owned workspaces/worktrees, checks legacy `task_id` payload compatibility, state/history/dashboard/control behavior, malformed bridge-state handling, inline bridge prompt delivery, and optional task-orchestrator adapter loading when that package is present.
 
 Additional manual validation evidence and the ownership-boundary checklist are in `docs/validation.md`.

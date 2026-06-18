@@ -407,14 +407,14 @@ def config_editor_metadata() -> dict[str, Any]:
                 "defaultOpen": False,
                 "fields": [
                     {"path": "workspaceRoot", "label": "Workspace root", "control": "text", "placeholder": DEFAULT_WORKSPACE_ROOT},
-                    {"path": "piBin", "label": "Pi command", "control": "text", "placeholder": "pi", "help": "Command launched inside tmux with exec. Default is pi; this is not pi-bridge."},
+                    {"path": "piBin", "label": "Pi command", "control": "text", "placeholder": "pi", "help": "Command launched inside the selected visible runtime with exec. Default is pi; this is not pi-bridge."},
                     {"path": "commandTimeoutMs", "label": "Command timeout ms", "control": "number", "min": 1},
                     {"path": "maxDiscoveryDepth", "label": "Max discovery depth", "control": "number", "min": 0},
                     {"path": "projectRoots", "label": "Project roots", "control": "textarea", "rows": 5, "placeholder": "/home/you/projects\n/home/you/other-projects", "help": "One root per line. These roots are scanned for pepito.toml repositories."},
                     {"path": "enabled", "label": "Workspaces enabled", "control": "checkbox"},
                     {"path": "reuseExisting", "label": "Reuse existing workspace", "control": "checkbox"},
                     {"path": "tmuxEnabled", "label": "Use visible sessions", "control": "checkbox"},
-                    {"path": "runtimeSelection", "label": "Visible runtime", "control": "select", "options": [{"value": "auto", "label": "Auto (Herdr, then tmux)"}, {"value": "tmux", "label": "tmux"}, {"value": "herdr", "label": "Herdr"}], "help": "auto prefers Herdr when HERDR_ENV=1 or HERDR_SOCKET_PATH is set, then falls back to tmux."},
+                    {"path": "runtimeSelection", "label": "Visible runtime", "control": "select", "options": [{"value": "auto", "label": "Auto (Herdr, then tmux)"}, {"value": "tmux", "label": "tmux"}, {"value": "herdr", "label": "Herdr"}], "help": "auto prefers Herdr when HERDR_ENV=1 or HERDR_SOCKET_PATH is set and the herdr CLI is available, then falls back to tmux."},
                     {"path": "launchPiDefault", "label": "Launch Pi by default", "control": "checkbox"},
                 ],
             },
@@ -493,7 +493,7 @@ def require_config_write_scope(args: dict[str, Any] | None = None) -> str:
 def settings_path_for_scope(args: dict[str, Any] | None = None) -> Path:
     args = dict(args or {})
     if config_scope(args) == "project":
-        cwd = expand_path(args.get("cwd") or os.environ.get("HERMES_KANBAN_WORKSPACE") or os.getcwd())
+        cwd = expand_path(args.get("cwd") or os.getcwd())
         return project_settings_path(cwd)
     return expand_path(os.environ.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "settings.json"
 
@@ -649,7 +649,7 @@ def atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
 
 def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots: bool = False) -> WorkspaceConfig:
     args = dict(args or {})
-    cwd = expand_path(args.get("cwd") or os.environ.get("HERMES_KANBAN_WORKSPACE") or os.getcwd())
+    cwd = expand_path(args.get("cwd") or os.getcwd())
     layers: list[tuple[str, dict[str, Any]]] = [
         ("user", read_settings_file(expand_path(os.environ.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "settings.json")),
         ("project", read_settings_file(project_settings_path(cwd))),

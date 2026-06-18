@@ -106,7 +106,6 @@ def main() -> None:
         "pi_workspace_config_set",
         "pi_workspace_config_validate",
         "pi_workspace_create",
-        "pi_workspace_create_for_kanban",
         "pi_workspace_list",
         "pi_workspace_state",
         "pi_workspace_send",
@@ -319,7 +318,6 @@ const sandbox = {
     assert "taskRef" not in module.schemas.PI_WORKSPACE_SEND["parameters"].get("required", []), module.schemas.PI_WORKSPACE_SEND
     assert "taskRef" not in module.schemas.PI_WORKSPACE_DASHBOARD_ACTION["parameters"].get("required", []), module.schemas.PI_WORKSPACE_DASHBOARD_ACTION
     old_pi_dir = os.environ.get("PI_CODING_AGENT_DIR")
-    old_kanban = {key: os.environ.get(key) for key in ("HERMES_KANBAN_TASK", "HERMES_KANBAN_WORKSPACE", "HERMES_KANBAN_RUN_ID")}
     try:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -1228,13 +1226,6 @@ tmux:
             legacy_filtered = json.loads(handlers["pi_workspace_list"]({"workspaceRoot": str(workspace_root), "project_key": "beta"}))
             assert [entry["taskRef"] for entry in legacy_filtered["data"]["entries"]] == ["filter-beta"], legacy_filtered
 
-            os.environ["HERMES_KANBAN_TASK"] = "t_kanban001"
-            os.environ["HERMES_KANBAN_WORKSPACE"] = str(tmp / "kanban-ws")
-            os.environ["HERMES_KANBAN_RUN_ID"] = "5"
-            created2 = json.loads(handlers["pi_workspace_create_for_kanban"]({"repos": [str(repo)], "workspaceRoot": str(workspace_root), "tmuxEnabled": False, "launchPiDefault": False}))
-            assert created2["success"] is True, created2
-            assert (workspace_root / "t_kanban001" / ".pepito-workspace.yaml").exists(), created2
-
             # Task-orchestrator is optional in this repository state; do not fail Hermes Pi Workspaces verification when it is absent.
             task_orchestrator = load_task_orchestrator()
             if task_orchestrator is None:
@@ -1251,11 +1242,6 @@ tmux:
             os.environ.pop("PI_CODING_AGENT_DIR", None)
         else:
             os.environ["PI_CODING_AGENT_DIR"] = old_pi_dir
-        for key, value in old_kanban.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
 
     print(json.dumps({"registered_tools": names, "native_workspace_verification": "ok"}, indent=2))
 
