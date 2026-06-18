@@ -9,7 +9,7 @@ Hermes plugin
   -> discover / select git repos
   -> create/reuse task branch + git worktree
   -> write workspace metadata and inline prompt records
-  -> open tmux and launch the Pi command (`pi` by default) unless explicitly disabled
+  -> open Herdr or tmux and launch the Pi command (`pi` by default) unless explicitly disabled
   -> wait for pi-session-bridge registration and use the standard pi-bridge runtime tool for prompt delivery
   -> expose explicit degraded/manual fallback when bridge is unavailable
   -> rebuild dashboard state from durable metadata plus runtime probes
@@ -54,7 +54,7 @@ Owned by this Hermes plugin:
 - git worktree creation/reuse
 - `.pepito-workspace.yaml` metadata
 - inline prompt records in workspace metadata/history, with explicit `.pepito/prompts/` files only for debug/audit callers
-- tmux session creation/reuse/stop, enabled by default with explicit opt-out
+- visible runtime session creation/reuse/stop, enabled by default with `runtimeSelection: auto` (Herdr when `HERDR_ENV=1`/`HERDR_SOCKET_PATH`, otherwise tmux)
 - Pi command launch inside the created workspace by default (`pi` unless `piBin`/`piCommand` changes it); `pi-bridge` is only a control client after the Pi session registers through `pi-session-bridge`
 
 Not owned by Pi anymore:
@@ -64,7 +64,7 @@ Not owned by Pi anymore:
 - authoritative metadata for workspaces
 - mapping Hermes Kanban task ids to workspace ids
 
-Pi remains the runtime process that can be launched inside the Hermes-created workspace. The Pi workspace extension is deprecated as a primary owner and is kept only as reference, compatibility evidence, or fallback documentation during the migration window. Legacy AI skills such as `pi-hermes-vstack-integration` are not part of this workspace launch path; callers should invoke `pi_workspace_create`/`pi_workspace_create_for_kanban` with parameters and let the tool perform discovery, branch/worktree setup, tmux creation, and Pi launch.
+Pi remains the runtime process that can be launched inside the Hermes-created workspace. The current workspace package is `hermes-pi-workspaces`; the legacy Pi workspace extension package is absent. Historical metadata and field aliases remain recognized for migration evidence during the migration window. Legacy AI skills such as `pi-hermes-vstack-integration` are not part of this workspace launch path; callers should invoke `pi_workspace_create`/`pi_workspace_create_for_kanban` with parameters and let the tool perform discovery, branch/worktree setup, tmux creation, and Pi launch.
 
 ## Create examples
 
@@ -138,11 +138,13 @@ Dashboard and slash-compatible config tools expose the same schema:
 - `pi_workspace_config_validate` validates a payload without persisting it.
 - `pi_workspace_config_set` persists canonical settings to user scope or nearest project `.pi/settings.json` with `scope="project"` and `cwd`.
 
-Config writes preserve unrelated settings and persist canonical values under:
+Vstack package config reads and writes use the current package key. Writes preserve unrelated settings and persist canonical values under:
 
 ```text
 vstack.extensionManager.config["hermes-pi-workspaces"]
 ```
+
+Config diagnostics list the source key for each accepted setting. `compatibility: false` means the setting already used the current Hermes schema; `compatibility: true` means a legacy field alias was mapped into that schema. Obsolete package keys are ignored and should be removed from local settings to avoid stale dashboard state.
 
 Example project-scoped discovery config:
 
@@ -169,8 +171,9 @@ Canonical keys:
 - `projectRoots`: roots for repo discovery
 - `reuseExisting`: default `true`
 - `tmuxEnabled`: default `true`; set `false` to opt out when Pi launch is also false/omitted
+- `runtimeSelection`: `auto` (default), `tmux`, or `herdr`; `auto` prefers Herdr when `HERDR_ENV=1` or `HERDR_SOCKET_PATH` is set, otherwise tmux when available
 - `launchPiDefault`: default `true`; set `false` to create/open without launching Pi
-- `piBin` / `piCommand` / `PI_BIN`: Pi launcher command executed in tmux with `exec`; default `pi`
+- `piBin`: Pi launcher command executed in tmux with `exec`; default `pi`
 - `commandTimeoutMs`: default `120000`
 - `maxDiscoveryDepth`: default `6`
 - `dashboard.enabled`, `dashboard.showInactive`, `dashboard.refreshRuntime`, etc.
@@ -178,7 +181,7 @@ Canonical keys:
 - `fallback.enabled`, `fallback.allowTmuxSendKeys`, `fallback.requireVerifiedCwd`, `fallback.labelDegradedControls`
 - `compatibility.readLegacyMetadata`, `compatibility.deprecationWarnings`, `compatibility.compatibilityWindow`
 
-Compatibility aliases such as `workspace_root`, `project_roots`, `reuse`, `tmux`, `launch_pi`, `pi_bin`, `piCommand`, `timeout`, `allow_tmux_fallback`, `workspaceBridgeEnabled`, `workspaceBridgeDiscoveryTimeoutMs`, `workspaceDashboardEnabled`, `workspaceDashboardMaxItems`, `workspaceDashboardRefreshTmux`, and related historical Pi extension settings remain recognized and produce source diagnostics. Historical `workspaceBridgeBin` / `bridge.bin` values are ignored and pruned on save because the bridge client is a runtime dependency.
+Compatibility aliases such as `workspace_root`, `project_roots`, `reuse`, `tmux`, `launch_pi`, `pi_bin`, `piCommand`, `timeout`, `allow_tmux_fallback`, `workspaceBridgeEnabled`, `workspaceBridgeDiscoveryTimeoutMs`, `workspaceDashboardEnabled`, `workspaceDashboardMaxItems`, `workspaceDashboardRefreshTmux`, and related historical field names remain recognized inside the current package key or direct tool arguments and produce source diagnostics. `PI_BIN` is an environment fallback for `piBin`, not a persisted config key. Historical `workspaceBridgeBin` / `bridge.bin` values are ignored and pruned on save because the bridge client is a runtime dependency.
 
 ## Runtime control and fallback semantics
 
@@ -202,11 +205,12 @@ The visible tab shows:
 - workspace list and state counts for active/inactive/running/thinking/waiting/error/unknown projections, honoring `dashboard.maxItems` and `dashboard.showInactive` from the same selected scope/cwd used for config display and actions;
 - global refresh plus per-workspace controls rendered from each item's action capability map, including disabled unavailable actions such as `abort` with reasons and degraded markers;
 - prompt input for capability-advertised send/follow-up/steer actions;
-- explicit user/project config save scope with project `cwd` input; validate/save are blocked until a user deliberately selects a scope, and project scope requires `cwd`.
+- explicit user/project config save scope with project `cwd` input; validate/save are blocked until a user deliberately selects a scope, and project scope requires `cwd`;
+- config-edit option sections are collapsed by default and expand on demand.
 
 ## Migration and rollback
 
-Hermes reads compatible legacy `.pepito-workspace.yaml` records during the migration window and emits deprecation diagnostics. New create/control operations write Hermes-owned metadata and history. Rollback is compatibility-oriented: the old Pi extension may remain installed as a reference/fallback surface, but Hermes will not delete legacy files unless `clean(confirm=true)` is explicitly requested.
+Hermes reads compatible legacy `.pepito-workspace.yaml` records during the migration window and emits deprecation diagnostics. New create/control operations write Hermes-owned metadata and history. Rollback is compatibility-oriented: historical metadata remains readable, but the current package is `hermes-pi-workspaces` and Hermes will not delete legacy files unless `clean(confirm=true)` is explicitly requested.
 
 ## Install
 

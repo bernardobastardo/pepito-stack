@@ -306,8 +306,9 @@
   }
 
   function ConfigSection(props) {
-    const open = props.defaultOpen !== false;
-    return h("details", { className: "rounded-lg border border-border p-3", open: open },
+    const detailsProps = { className: "rounded-lg border border-border p-3" };
+    if (props.defaultOpen === true) detailsProps.defaultOpen = true;
+    return h("details", detailsProps,
       h("summary", { className: "cursor-pointer space-y-1" },
         h("div", { className: "font-medium" }, props.title),
         props.description ? h("p", { className: "text-xs text-muted-foreground" }, props.description) : null

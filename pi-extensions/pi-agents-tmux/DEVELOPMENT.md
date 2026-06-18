@@ -34,6 +34,10 @@ Where the UI surfaces each layer:
 
 When reading code, prefer the layer names above over ambiguous terms like "run" or "invocation". `PaneTaskRecord` is per-task; `PaneSession*` types refer to the session runtime; `discoveredAgent` / `agentConfig` refer to the static profile.
 
+Persistent pane runtime selection is separate from bg execution: `persistentPaneRuntime: auto|tmux|herdr` affects only `pane: true` agents. `auto` checks Herdr first when `HERDR_ENV=1` or `HERDR_SOCKET_PATH` indicates a reachable session, otherwise it falls back to tmux when `$TMUX` is available. If neither runtime is available, pane dispatch fails fast with a visible-runtime error; bg one-shot agents still use the existing runner path.
+
+Herdr status is a live UI/synchronization hint only. Queue/start events may report Herdr `working`, attention states such as `needs_completion`/rate-limit map to `blocked`, terminal completions map to `done`, and failures map to `done` unless the existing subagent status is blocked/needs human completion. The durable task record and `complete_subagent`/result verification remain the source of truth.
+
 ## Subagent tool surface
 
 The `subagent` Pi tool accepts single, parallel, and chain forms.

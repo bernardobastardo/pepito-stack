@@ -18,6 +18,7 @@ import {
 	paneSessionPath,
 } from "./paths.js";
 import { randomHex } from "./random.js";
+import { HerdrPaneRuntime, resolvePaneRuntime, TmuxPaneRuntime, type PaneRuntime } from "./pane-runtime.js";
 
 // vstack#60 workaround: env var names the pi-session-bridge child reads
 // on startup. The canonical home is
@@ -37,6 +38,7 @@ import {
 	piUserDir,
 	projectSettingsPath,
 	persistentPanePlacement,
+	persistentPaneRuntime,
 	selectedEffortForAgent,
 	selectedModelForAgent,
 	selectedThinkingLevelForAgent,
@@ -102,6 +104,10 @@ export async function tmux(args: string[]): Promise<{ code: number; stdout: stri
 	return execCapture("tmux", args);
 }
 
+function runtimeForEntry(entry: PaneRegistryEntry): PaneRuntime {
+	return entry.runtimeKind === "herdr" ? new HerdrPaneRuntime(execCapture) : new TmuxPaneRuntime(execCapture);
+}
+
 async function ensureTmux(): Promise<void> {
 	if (!process.env.TMUX) throw new Error("Persistent pane agents require tmux ($TMUX is unset).");
 	const result = await tmux(["display-message", "-p", "#S"]);
@@ -119,15 +125,18 @@ export async function windowExists(windowId: string): Promise<boolean> {
 }
 
 export async function persistentPaneTargetExists(entry: PaneRegistryEntry): Promise<boolean> {
+	if (entry.runtimeKind === "herdr") return runtimeForEntry(entry).exists(entry);
 	if (entry.windowId) return windowExists(entry.windowId);
 	return paneExists(entry.paneId);
 }
 
 export async function selectPersistentPaneTarget(entry: PaneRegistryEntry): Promise<{ code: number; stdout: string; stderr: string }> {
+	if (entry.runtimeKind === "herdr") return runtimeForEntry(entry).focus(entry);
 	return entry.windowId ? tmux(["select-window", "-t", entry.windowId]) : tmux(["select-pane", "-t", entry.paneId]);
 }
 
-async function killPersistentPaneTarget(entry: PaneRegistryEntry): Promise<void> {
+export async function killPersistentPaneTarget(entry: PaneRegistryEntry): Promise<void> {
+	if (entry.runtimeKind === "herdr") return runtimeForEntry(entry).stop(entry);
 	if (entry.windowId) {
 		if (await windowExists(entry.windowId)) await tmux(["kill-window", "-t", entry.windowId]);
 		return;
@@ -227,6 +236,7 @@ export function inspectPaneProcessCwd(entry: Pick<PaneRegistryEntry, "agent" | "
 }
 
 async function assertPaneCwdReusable(entry: PaneRegistryEntry, expectedCwd: string): Promise<void> {
+	if (entry.runtimeKind === "herdr") return;
 	if (process.platform !== "linux") return;
 	const pid = await paneProcessPid(entry);
 	if (!pid) throw new PaneCwdStaleError({ agent: entry.agent, paneId: entry.paneId, expectedCwd: path.resolve(expectedCwd), reason: "unresolved-pid" });
@@ -626,7 +636,7 @@ export async function ensurePersistentPane(
 	parentThinkingLevel: string | undefined,
 	activeTools?: string[],
 ): Promise<PaneRegistryEntry> {
-	await ensureTmux();
+	const paneRuntime = await resolvePaneRuntime(persistentPaneRuntime(cwd), execCapture);
 
 	let entry: PaneRegistryEntry | undefined;
 	let reusedExisting = false;
@@ -650,67 +660,25 @@ export async function ensurePersistentPane(
 		const paths = await writeLauncher(runtimeRoot, parentSessionId, cwd, agent, selectedModel, selectedThinking, activeTools);
 		const windowName = `agent:${agent.name}`;
 		const placement = persistentPanePlacement(cwd);
-		let paneId: string;
-		let windowId: string | undefined;
-		if (placement === "window") {
-			const result = await tmux([
-				"new-window",
-				"-d",
-				"-P",
-				"-F",
-				"#{window_id}\t#{pane_id}",
-				"-n",
-				windowName,
-				"-c",
-				cwd,
-				"bash",
-				paths.launcherFile,
-			]);
-			if (result.code !== 0) throw new Error(`Failed to launch tmux window for ${agent.name}: ${result.stderr || result.stdout}`.trim());
-			const parsed = result.stdout.trim().split("\t");
-			windowId = parsed[0];
-			paneId = parsed[1];
-			if (!windowId || !paneId) throw new Error(`Failed to parse tmux window launch output for ${agent.name}: ${result.stdout}`.trim());
-		} else {
-			primaryPaneId = await getPrimaryPaneId();
-			layoutGroup = nextLayoutGroup(registry);
-			const groupEntries = groupedPaneEntries(registry).get(layoutGroup) ?? [];
-			const splitHorizontally = groupEntries.length === 0;
-			const splitTarget = splitHorizontally ? primaryPaneId : groupEntries[0].paneId;
-			const splitPercent = splitHorizontally ? "50" : String(Math.max(10, Math.floor(100 / (groupEntries.length + 1))));
-			const result = await tmux([
-				"split-window",
-				splitHorizontally ? "-h" : "-v",
-				"-d",
-				"-P",
-				"-F",
-				"#{pane_id}",
-				"-p",
-				splitPercent,
-				"-t",
-				splitTarget,
-				"-c",
-				cwd,
-				"bash",
-				paths.launcherFile,
-			]);
-			if (result.code !== 0) throw new Error(`Failed to launch tmux pane for ${agent.name}: ${result.stderr || result.stdout}`.trim());
-			paneId = result.stdout.trim();
-			await tmux(["select-pane", "-t", paneId, "-T", windowName]);
-			await tmux(["set-window-option", "-t", paneId, "pane-border-status", "top"]);
-			await tmux([
-				"set-window-option",
-				"-t",
-				paneId,
-				"pane-border-format",
-				"#{?pane_active,#[bold],} #T #[default]",
-			]);
-		}
+		const launched = await paneRuntime.launch({
+			agentName: agent.name,
+			cwd,
+			launcherFile: paths.launcherFile,
+			placement,
+			windowName,
+			registry,
+			getPrimaryPaneId,
+			nextLayoutGroup: () => nextLayoutGroup(registry),
+			groupEntries: (group) => groupedPaneEntries(registry).get(group) ?? [],
+		});
+		layoutGroup = launched.layoutGroup;
+		primaryPaneId = launched.primaryPaneId;
 
 		const created: PaneRegistryEntry = {
 			agent: agent.name,
-			paneId,
-			windowId,
+			runtimeKind: paneRuntime.kind,
+			paneId: launched.paneId,
+			windowId: launched.windowId,
 			windowName,
 			cwd,
 			sessionFile: paths.sessionFile,
@@ -822,6 +790,7 @@ export async function queuePersistentPaneTask(
 			mode: "pane",
 			agent: agent.name,
 			paneId: pane.paneId,
+			paneRuntime: pane.runtimeKind ?? "tmux",
 			runtimeRoot,
 			transcriptPath: pane.sessionFile,
 			model: pane.model,
@@ -866,6 +835,7 @@ export async function queuePersistentPaneTask(
 		task,
 		status: "queued",
 		paneId: pane.paneId,
+		paneRuntime: pane.runtimeKind ?? "tmux",
 		runtimeRoot,
 		transcriptPath: pane.sessionFile,
 		completionPath: outboxFile,

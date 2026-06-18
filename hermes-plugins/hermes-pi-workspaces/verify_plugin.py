@@ -216,14 +216,14 @@ const editorFixture = {
   sections: [{
     title: 'Workspace',
     description: 'Core workspace and launch behavior.',
-    defaultOpen: true,
+    defaultOpen: false,
     fields: [
       { path: 'workspaceRoot', label: 'Workspace root', control: 'text', placeholder: '~/pepito/workspaces' },
       { path: 'projectRoots', label: 'Project roots', control: 'textarea', rows: 5, placeholder: '/home/you/projects\\n/home/you/other-projects', help: 'One root per line.' }
     ]
   }, {
     title: 'Bridge control',
-    defaultOpen: true,
+    defaultOpen: false,
     fields: [
       { path: 'bridge.enabled', label: 'Bridge control enabled', control: 'checkbox' }
     ]
@@ -262,7 +262,10 @@ const sandbox = {
     if (!renderedText.includes(expected)) throw new Error(`missing rendered text: ${expected}\n${renderedText}`);
   }
   const sectionDetails = detailsNodes(tree);
-  if (!sectionDetails.some((node) => textOf(node).includes('Workspace') && node.props.open === true)) throw new Error('workspace config section should be collapsible and expanded by default');
+  const workspaceDetails = sectionDetails.find((node) => textOf(node).includes('Workspace'));
+  if (!workspaceDetails) throw new Error('workspace config section should render as details');
+  if (Object.prototype.hasOwnProperty.call(workspaceDetails.props, 'open')) throw new Error('workspace config section should be uncontrolled and must not render an open prop');
+  if (Object.prototype.hasOwnProperty.call(workspaceDetails.props, 'defaultOpen')) throw new Error('collapsed workspace config section should omit defaultOpen');
   if (!sectionDetails.some((node) => textOf(node).includes('Advanced settings') && node.props.open !== true)) throw new Error('advanced settings wrapper should be collapsible and collapsed by default');
   const promptInput = flatten(tree, []).find((item) => item && item.type === 'input' && item.props.placeholder === 'Prompt for send/follow-up/steer');
   if (!promptInput) throw new Error('missing prompt action input');
@@ -323,16 +326,30 @@ const sandbox = {
             repo = make_repo(tmp)
             workspace_root = tmp / "workspaces"
 
-            # Shared config resolution: user < project < dashboard < explicit, with legacy diagnostics.
+            # Shared config resolution: user < project < dashboard < explicit, with legacy field diagnostics.
             pi_dir = tmp / "pi-agent"
             os.environ["PI_CODING_AGENT_DIR"] = str(pi_dir)
-            make_settings(pi_dir / "settings.json", "pepito-workspaces", {"workspace_root": str(tmp / "user-root"), "timeout": 5})
+            make_settings(pi_dir / "settings.json", "hermes-pi-workspaces", {"workspace_root": str(tmp / "user-root"), "timeout": 5})
             project = tmp / "project"
             project.mkdir()
             make_settings(project / ".pi" / "settings.json", "hermes-pi-workspaces", {"workspaceRoot": str(tmp / "project-root"), "projectRoots": [str(tmp)]})
             resolved = module.config.resolve_config({"cwd": str(project), "dashboard_settings": {"workspaceRoot": str(tmp / "dashboard-root")}, "workspaceRoot": str(workspace_root)})
             assert resolved.workspaceRoot == workspace_root.resolve(), resolved.to_dict()
             assert any(diag.get("compatibility") for diag in resolved.diagnostics), resolved.diagnostics
+            precedence_dir = tmp / "precedence-pi-agent"
+            os.environ["PI_CODING_AGENT_DIR"] = str(precedence_dir)
+            precedence_settings = {
+                "hermesPiWorkspaces": {"workspaceRoot": str(tmp / "top-level-root"), "dashboard": {"maxItems": 3, "refreshRuntime": False}},
+                "vstack": {"extensionManager": {"config": {"hermes-pi-workspaces": {"workspaceRoot": str(tmp / "canonical-root"), "workspace_root": str(tmp / "alias-root"), "dashboard": {"maxItems": 13}, "workspaceDashboardMaxItems": 7}}}},
+            }
+            (precedence_dir / "settings.json").parent.mkdir(parents=True, exist_ok=True)
+            (precedence_dir / "settings.json").write_text(json.dumps(precedence_settings), encoding="utf8")
+            precedence = module.config.resolve_config({"cwd": str(tmp)})
+            assert precedence.workspaceRoot == (tmp / "canonical-root").resolve(), precedence.to_dict()
+            assert precedence.dashboard.maxItems == 13, precedence.to_dict()
+            assert precedence.dashboard.refreshRuntime is False, precedence.to_dict()
+            assert any(diag.get("key") == "workspace_root" and diag.get("compatibility") for diag in precedence.diagnostics), precedence.diagnostics
+            os.environ["PI_CODING_AGENT_DIR"] = str(pi_dir)
             historical = module.config.resolve_config(
                 {
                     "workspaceBridgeEnabled": False,
@@ -434,6 +451,7 @@ const sandbox = {
                             "projectRoots": [str(discovery_root)],
                             "workspaceRoot": str(deterministic_workspace_root),
                             "maxDiscoveryDepth": 2,
+                            "runtimeSelection": "tmux",
                             "prompt": "deterministic launch",
                         }
                     )
@@ -446,6 +464,7 @@ const sandbox = {
                             "projectRoots": [str(discovery_root)],
                             "workspaceRoot": str(deterministic_workspace_root),
                             "maxDiscoveryDepth": 2,
+                            "runtimeSelection": "tmux",
                             "prompt": "deterministic reuse",
                         }
                     )
@@ -588,6 +607,7 @@ const sandbox = {
             assert saved_doc["vstack"]["extensionManager"]["config"]["unrelated-plugin"] == {"keep": True}, saved_doc
             assert saved_plugin["workspaceRoot"] == str(workspace_root.resolve()), saved_plugin
             assert saved_plugin["projectRoots"] == [str(tmp.resolve())], saved_plugin
+            assert "workspace_root" not in saved_plugin and "timeout" not in saved_plugin, saved_plugin
             assert "bin" not in saved_plugin.get("bridge", {}), saved_plugin
             default_bridge_dir = tmp / "default-bridge-persist"
             default_bridge_dir.mkdir()
@@ -597,11 +617,7 @@ const sandbox = {
                 "vstack": {
                     "extensionManager": {
                         "config": {
-                            "hermes-pi-workspaces": {"bridge": {"bin": "pi-bridge", "enabled": True}, "workspaceBridgeBin": "canonical-alias"},
-                            "pepito-workspaces": {"bridge": {"bin": "legacy-bridge", "enabled": False}, "workspaceBridgeBin": "legacy-alias"},
-                            "@pepito/pepito-workspaces": {"bridge": {"bin": "scoped-legacy", "discoveryTimeoutMs": 1234}},
-                            "pi-workspaces": {"bridge": {"bin": "pi-legacy", "requireAckForInteractiveControls": True}},
-                            "pepito-agent": {"bridge": {"bin": "agent-legacy", "extensionOverride": "session-test"}},
+                            "hermes-pi-workspaces": {"bridge": {"bin": "pi-bridge", "enabled": True, "extensionOverride": "session-test"}, "workspaceBridgeBin": "canonical-alias"},
                         }
                     }
                 },
@@ -613,14 +629,11 @@ const sandbox = {
             default_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
             assert "bin" not in default_bridge_doc.get("hermesPiWorkspaces", {}).get("bridge", {}), default_bridge_doc
             assert "workspaceBridgeBin" not in default_bridge_doc.get("hermesPiWorkspaces", {}), default_bridge_doc
-            for legacy_key in module.config.PLUGIN_CONFIG_KEYS:
-                legacy_plugin = default_bridge_doc["vstack"]["extensionManager"]["config"].get(legacy_key, {})
-                assert "bin" not in legacy_plugin.get("bridge", {}), (legacy_key, default_bridge_doc)
-                assert "workspaceBridgeBin" not in legacy_plugin, (legacy_key, default_bridge_doc)
-            assert default_bridge_doc["vstack"]["extensionManager"]["config"]["pepito-workspaces"]["bridge"]["enabled"] is False, default_bridge_doc
-            assert default_bridge_doc["vstack"]["extensionManager"]["config"]["@pepito/pepito-workspaces"]["bridge"]["discoveryTimeoutMs"] == 1234, default_bridge_doc
-            assert default_bridge_doc["vstack"]["extensionManager"]["config"]["pi-workspaces"]["bridge"]["requireAckForInteractiveControls"] is True, default_bridge_doc
-            assert default_bridge_doc["vstack"]["extensionManager"]["config"]["pepito-agent"]["bridge"]["extensionOverride"] == "session-test", default_bridge_doc
+            for config_key in module.config.PLUGIN_CONFIG_KEYS:
+                plugin_config = default_bridge_doc["vstack"]["extensionManager"]["config"].get(config_key, {})
+                assert "bin" not in plugin_config.get("bridge", {}), (config_key, default_bridge_doc)
+                assert "workspaceBridgeBin" not in plugin_config, (config_key, default_bridge_doc)
+            assert default_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]["bridge"]["extensionOverride"] == "session-test", default_bridge_doc
             custom_bridge_ignored = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"bin": "custom-bridge"}}}))
             assert custom_bridge_ignored["success"] is True, custom_bridge_ignored
             custom_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
@@ -646,7 +659,7 @@ const sandbox = {
             advanced_bridge_section = next((section for section in editor.get("sections", []) if section.get("title") == "Advanced bridge session options"), {})
             assert pi_field and pi_field.get("label") == "Pi command" and "not pi-bridge" in pi_field.get("help", ""), pi_field
             assert not any(field.get("path") == "bridge.bin" for field in editor_fields), editor_fields
-            assert bridge_section.get("defaultOpen") is True, bridge_section
+            assert bridge_section.get("defaultOpen") is False, bridge_section
             assert advanced_bridge_section.get("advanced") is True and advanced_bridge_section.get("defaultOpen") is False, advanced_bridge_section
             extension_field = next((field for field in editor_fields if field.get("path") == "bridge.extensionOverride"), None)
             assert extension_field and extension_field.get("blankAsNull") is True and "omitWhenBlank" not in extension_field, extension_field
@@ -667,29 +680,26 @@ const sandbox = {
             assert override_cleared["success"] is True and override_cleared["data"]["config"]["bridge"]["extensionOverride"] is None, override_cleared
             cleared_plugin = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]
             assert cleared_plugin["bridge"]["extensionOverride"] is None, cleared_plugin
-            legacy_nested_doc = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))
-            legacy_nested_doc["vstack"]["extensionManager"]["config"]["pepito-workspaces"] = {
+            alias_nested_doc = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))
+            alias_nested_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"] = {
                 "workspaceDashboardEnabled": False,
+                "workspaceDashboardMaxItems": 13,
                 "allow_tmux_fallback": True,
                 "workspaceBridgeEnabled": False,
             }
-            legacy_nested_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"] = {
-                "dashboard": {"maxItems": 13},
-                "fallback": {"requireVerifiedCwd": False},
-            }
-            (pi_dir / "settings.json").write_text(json.dumps(legacy_nested_doc), encoding="utf8")
+            (pi_dir / "settings.json").write_text(json.dumps(alias_nested_doc), encoding="utf8")
             merged_nested = module.config.resolve_config({"cwd": str(tmp)})
             assert merged_nested.dashboard.enabled is False and merged_nested.dashboard.maxItems == 13, merged_nested.to_dict()
-            assert merged_nested.fallback.allowTmuxSendKeys is True and merged_nested.fallback.requireVerifiedCwd is False, merged_nested.to_dict()
+            assert merged_nested.fallback.allowTmuxSendKeys is True, merged_nested.to_dict()
             assert merged_nested.bridge.enabled is False, merged_nested.to_dict()
+            assert any(diag.get("key") == "workspaceDashboardEnabled" and diag.get("compatibility") for diag in merged_nested.diagnostics), merged_nested.diagnostics
             (pi_dir / "settings.json").write_text(json.dumps(saved_doc), encoding="utf8")
             invalid_persist_dir = tmp / "invalid-persist"
             invalid_persist_dir.mkdir()
             invalid_persist = invalid_persist_dir / "settings.json"
-            invalid_persist.write_text(json.dumps({"vstack": {"extensionManager": {"config": {"hermes-pi-workspaces": [], "pepito-workspaces": {"dashboard": "bad", "bridge": [], "fallback": "bad"}}}}}), encoding="utf8")
+            invalid_persist.write_text(json.dumps({"vstack": {"extensionManager": {"config": {"hermes-pi-workspaces": {"dashboard": "bad", "bridge": [], "fallback": "bad"}}}}}), encoding="utf8")
             os.environ["PI_CODING_AGENT_DIR"] = str(invalid_persist_dir)
             invalid_persist_config = module.config.resolve_config({"workspaceRoot": str(workspace_root)})
-            assert any("hermes-pi-workspaces must be an object" in str(diag.get("message")) for diag in invalid_persist_config.diagnostics), invalid_persist_config.diagnostics
             assert any("dashboard must be an object" in str(diag.get("message")) for diag in invalid_persist_config.diagnostics), invalid_persist_config.diagnostics
             assert any("bridge must be an object" in str(diag.get("message")) for diag in invalid_persist_config.diagnostics), invalid_persist_config.diagnostics
             assert any("fallback must be an object" in str(diag.get("message")) for diag in invalid_persist_config.diagnostics), invalid_persist_config.diagnostics
@@ -1145,6 +1155,34 @@ const sandbox = {
                 launched = module.workspace_manager.launch_tmux(fake_md, {"pi_bin": "pi"}, launch_pi=True)
                 assert launched["launch"]["status"] == "reused", launched
                 assert not any(command[1] == "send-keys" for command in reused_tmux_calls), reused_tmux_calls
+            finally:
+                module.workspace_manager.run = saved_wm_run
+                module.workspace_manager.shutil.which = saved_wm_which
+
+            saved_wm_run = module.workspace_manager.run
+            saved_wm_which = module.workspace_manager.shutil.which
+            herdr_calls = []
+            try:
+                module.workspace_manager.shutil.which = lambda name: "/usr/bin/pi" if name == "pi" else saved_wm_which(name)
+
+                def fake_herdr_run(command, cwd=None, timeout=120, allow_failure=False):
+                    herdr_calls.append(command)
+                    if command[:3] == ["herdr", "workspace", "create"]:
+                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:workspace:create", "result": {"workspace": {"workspace_id": "w1"}, "root_pane": {"pane_id": "w1:p1", "tab_id": "w1:t1"}}}), "")
+                    if command[:3] == ["herdr", "tab", "create"]:
+                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:tab:create", "result": {"tab": {"tab_id": "w1:t2"}, "root_pane": {"pane_id": "w1:p2", "tab_id": "w1:t2"}}}), "")
+                    if command[:3] == ["herdr", "pane", "split"]:
+                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:pane:split", "result": {"pane": {"pane_id": "w1:p3"}}}), "")
+                    return subprocess.CompletedProcess(command, 0, "", "")
+
+                module.workspace_manager.run = fake_herdr_run
+                fake_md = {"taskRef": "herdr-ok", "taskWorkspacePath": str(tmp), "repos": [{"worktreePath": str(tmp)}], "tmux": {"prompts": []}}
+                launched = module.workspace_manager.launch_herdr(fake_md, {"pi_bin": "pi"}, launch_pi=True)
+                assert launched["launch"]["herdrWorkspace"] == "w1", launched
+                assert [call[:3] for call in herdr_calls] == [["herdr", "workspace", "create"], ["herdr", "tab", "create"], ["herdr", "pane", "split"], ["herdr", "pane", "run"]], herdr_calls
+                assert herdr_calls[1][4] == "w1", herdr_calls
+                assert herdr_calls[2][3] == "w1:p2", herdr_calls
+                assert herdr_calls[3][3] == "w1:p3", herdr_calls
             finally:
                 module.workspace_manager.run = saved_wm_run
                 module.workspace_manager.shutil.which = saved_wm_which

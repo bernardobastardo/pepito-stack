@@ -1,7 +1,7 @@
 """Native Hermes-side workspace manager for the hermes-pi-workspaces plugin.
 
 This module ports the core responsibilities that used to live in the Pi
-`pepito-workspaces` extension into a Hermes plugin: repo discovery, branch and
+workspace extension into a Hermes plugin: repo discovery, branch and
 worktree creation/reuse, workspace metadata, inline prompt records, default tmux/Pi
 launch, and lifecycle/status operations.
 """
@@ -538,7 +538,7 @@ def apply_launch_and_prompt(task_workspace: Path, metadata: dict[str, Any], args
     intent = launch_intent_for_args(args, config)
     prompt_result = None
     if intent.tmux_requested or intent.launch_pi_requested:
-        metadata["tmux"] = launch_tmux(metadata, settings, launch_pi=intent.launch_pi_requested)
+        metadata["tmux"] = launch_runtime(metadata, settings, launch_pi=intent.launch_pi_requested)
     if prompt:
         launch = metadata.get("tmux", {}).get("launch", {})
         can_deliver = intent.launch_pi_requested and metadata.get("tmux", {}).get("available") is True and launch.get("status") in {"launched", "reused"} and not launch.get("diagnostics")
@@ -580,6 +580,17 @@ def write_prompt(task_workspace: Path, metadata: dict[str, Any], prompt: str, ki
     return entry
 
 
+def launch_runtime(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: bool) -> dict[str, Any]:
+    selection = str(settings.get("runtime_selection") or "auto").lower()
+    herdr_env = os.environ.get("HERDR_ENV") == "1" or bool(os.environ.get("HERDR_SOCKET_PATH"))
+    if selection in {"auto", "herdr"} and herdr_env and shutil.which("herdr"):
+        return launch_herdr(metadata, settings, launch_pi)
+    if selection == "herdr":
+        first_repo = metadata["repos"][0]["worktreePath"] if metadata.get("repos") else metadata["taskWorkspacePath"]
+        return {"enabled": True, "runtime": "herdr", "available": False, "sessionName": f"pepito-{metadata['taskRef']}", "launchPi": launch_pi, "fallbackCommands": [f"cd {first_repo}"], "prompts": metadata.get("tmux", {}).get("prompts", []), "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": ["Herdr runtime requested but HERDR_ENV/HERDR_SOCKET_PATH or herdr CLI is unavailable"]}}
+    return launch_tmux(metadata, settings, launch_pi)
+
+
 def tmux_session_name(task_ref: str) -> str:
     return normalize_slug(f"pepito-{task_ref}", "pepito-workspace").replace("/", "-")[:80]
 
@@ -606,7 +617,64 @@ def launch_tmux(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: b
         run(["tmux", "new-session", "-d", "-s", session, "-c", first_repo, cmd], allow_failure=False, timeout=10)
     prompts = metadata.get("tmux", {}).get("prompts", [])
     diagnostics = [] if pi_available or not launch_pi else [f"{pi_bin} binary not found; tmux shell opened"]
-    return {"enabled": True, "available": True, "sessionName": session, "created": created, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": prompts, "launch": {"enabled": True, "requested": True, "status": "launched" if created else "reused", "launchPi": launch_pi, "cwd": first_repo, "tmuxSessionName": session, "tmuxCreated": created, "updatedAt": now(), "fallbackCommands": fallback, "diagnostics": diagnostics}}
+    return {"enabled": True, "runtime": "tmux", "available": True, "sessionName": session, "created": created, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": prompts, "launch": {"enabled": True, "requested": True, "status": "launched" if created else "reused", "runtime": "tmux", "launchPi": launch_pi, "cwd": first_repo, "tmuxSessionName": session, "tmuxCreated": created, "updatedAt": now(), "fallbackCommands": fallback, "diagnostics": diagnostics}}
+
+
+def launch_herdr(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: bool) -> dict[str, Any]:
+    pi_bin = settings["pi_bin"]
+    pi_available = shutil.which(pi_bin) is not None
+    first_repo = metadata["repos"][0]["worktreePath"] if metadata.get("repos") else metadata["taskWorkspacePath"]
+    session = tmux_session_name(metadata["taskRef"])
+    fallback = [f"cd {first_repo}"]
+    if launch_pi:
+        fallback.append(pi_bin)
+    workspace = run(["herdr", "workspace", "create", "--cwd", first_repo, "--label", session], allow_failure=True, timeout=10)
+    if workspace.returncode != 0:
+        return {"enabled": True, "runtime": "herdr", "available": False, "sessionName": session, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": metadata.get("tmux", {}).get("prompts", []), "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": [workspace.stderr or workspace.stdout or "herdr workspace create failed"], "fallbackCommands": fallback}}
+    workspace_id = herdr_output_value(workspace.stdout, [("result", "workspace", "workspace_id"), ("result", "root_pane", "workspace_id"), ("workspace", "workspace_id"), ("workspace_id",)]) or session
+    tab = run(["herdr", "tab", "create", "--workspace", workspace_id, "--label", "pi"], allow_failure=True, timeout=10)
+    tab_id = herdr_output_value(tab.stdout, [("result", "tab", "tab_id"), ("result", "root_pane", "tab_id"), ("tab", "tab_id"), ("tab_id",)]) if tab.returncode == 0 else None
+    split_target = herdr_output_value(tab.stdout, [("result", "root_pane", "pane_id"), ("root_pane", "pane_id"), ("pane", "pane_id"), ("pane_id",)]) if tab.returncode == 0 else None
+    pane = run(["herdr", "pane", "split", split_target or tab_id or workspace_id, "--direction", "right"], allow_failure=True, timeout=10)
+    if pane.returncode == 0 and launch_pi and pi_available:
+        pane_id = herdr_output_value(pane.stdout, [("result", "pane", "pane_id"), ("result", "new_pane", "pane_id"), ("pane", "pane_id"), ("new_pane", "pane_id"), ("pane_id",)])
+        if pane_id:
+            run(["herdr", "pane", "run", pane_id, f"exec {shlex_quote(pi_bin)}"], cwd=Path(first_repo), allow_failure=True, timeout=10)
+    prompts = metadata.get("tmux", {}).get("prompts", [])
+    diagnostics = [] if pi_available or not launch_pi else [f"{pi_bin} binary not found; Herdr shell opened"]
+    if tab.returncode != 0:
+        diagnostics.append(tab.stderr or tab.stdout or "herdr tab create failed")
+    if pane.returncode != 0:
+        diagnostics.append(pane.stderr or pane.stdout or "herdr pane split failed")
+    return {"enabled": True, "runtime": "herdr", "available": True, "sessionName": session, "created": True, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": prompts, "launch": {"enabled": True, "requested": True, "status": "launched", "runtime": "herdr", "launchPi": launch_pi, "cwd": first_repo, "herdrWorkspace": workspace_id, "updatedAt": now(), "fallbackCommands": fallback, "diagnostics": diagnostics}}
+
+
+def herdr_output_value(stdout: str, paths: list[tuple[str, ...]]) -> str | None:
+    text = stdout.strip()
+    if not text:
+        return None
+    if not text.startswith(("{", "[")):
+        return first_output_token(text)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return first_output_token(text)
+    for path in paths:
+        value: Any = data
+        for key in path:
+            if not isinstance(value, dict) or key not in value:
+                value = None
+                break
+            value = value[key]
+        if isinstance(value, str) and value.strip() and not value.startswith("cli:"):
+            return value.strip()
+    return None
+
+
+def first_output_token(text: str) -> str | None:
+    line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    token = line.split()[0] if line.split() else ""
+    return token if token and not token.startswith("cli:") else None
 
 
 def shlex_quote(value: str) -> str:

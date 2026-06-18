@@ -237,6 +237,7 @@ export type DisplayItem = { type: "text"; text: string } | { type: "toolCall"; n
 
 export interface PaneRegistryEntry {
 	agent: string;
+	runtimeKind?: "tmux" | "herdr";
 	paneId: string;
 	windowId?: string;
 	windowName: string;

@@ -1,6 +1,6 @@
 """Handlers for the hermes-pi-workspaces plugin.
 
-Unlike the old Pi-side `pepito-workspaces` extension, this plugin owns the
+Unlike the old Pi-side workspace extension, this plugin owns the
 workspace control plane inside Hermes: discovery, worktree/branch creation,
 metadata, default tmux/Pi launch, status/history/result, and cleanup.
 """

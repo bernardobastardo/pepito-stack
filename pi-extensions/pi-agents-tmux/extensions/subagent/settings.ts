@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentConfig } from "./agents.js";
+import type { PaneRuntimeSelection } from "./pane-runtime.js";
 import { safeFileName } from "./names.js";
 import {
 	CONFIG_ID,
@@ -194,6 +195,11 @@ export function popupShortcut(cwd?: string): string {
 export function persistentPanePlacement(cwd?: string): "split" | "window" {
 	const value = settingString("persistentPanePlacement", "split", cwd).toLowerCase();
 	return value === "window" || value === "tab" || value === "tabs" ? "window" : "split";
+}
+
+export function persistentPaneRuntime(cwd?: string): PaneRuntimeSelection {
+	const value = settingString("persistentPaneRuntime", "auto", cwd).toLowerCase();
+	return value === "tmux" || value === "herdr" ? value : "auto";
 }
 
 export function autoClosePersistentPaneOnCompletion(cwd?: string): boolean {

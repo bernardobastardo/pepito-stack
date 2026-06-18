@@ -47,13 +47,7 @@ LEGACY_KEY_MAP = {
 CANONICAL_CONFIG_KEY = "hermes-pi-workspaces"
 CONFIG_STORAGE_FORMAT = 'vstack.extensionManager.config["hermes-pi-workspaces"]'
 
-PLUGIN_CONFIG_KEYS = (
-    "pepito-agent",
-    "@pepito/pepito-workspaces",
-    "pepito-workspaces",
-    "pi-workspaces",
-    CANONICAL_CONFIG_KEY,
-)
+PLUGIN_CONFIG_KEYS = (CANONICAL_CONFIG_KEY,)
 
 
 @dataclass
@@ -132,6 +126,7 @@ class WorkspaceConfig:
     projectRoots: list[Path] = field(default_factory=list)
     reuseExisting: bool = True
     tmuxEnabled: bool = True
+    runtimeSelection: str = "auto"
     launchPiDefault: bool = True
     piBin: str = "pi"
     commandTimeoutMs: int = DEFAULT_COMMAND_TIMEOUT_MS
@@ -163,6 +158,7 @@ class WorkspaceConfig:
             "project_roots": self.projectRoots,
             "reuse_existing": self.reuseExisting,
             "tmux_enabled": self.tmuxEnabled,
+            "runtime_selection": self.runtimeSelection,
             "launch_pi": self.launchPiDefault,
             "pi_bin": self.piBin,
             "max_depth": self.maxDiscoveryDepth,
@@ -273,7 +269,7 @@ def read_settings_file(path: Path) -> dict[str, Any]:
             diagnostics.append({"field": "settings", "source": str(path), "key": "hermesPiWorkspaces", "message": "hermesPiWorkspaces must be an object"})
         else:
             normalized, source_diagnostics = normalize_keys(value, "hermesPiWorkspaces")
-            _merge(merged, normalized)
+            _merge_missing(merged, normalized)
             diagnostics.extend(diag.to_dict() for diag in source_diagnostics)
     if diagnostics:
         merged["__configDiagnostics"] = diagnostics
@@ -294,10 +290,9 @@ def normalize_keys(raw: dict[str, Any], source: str) -> tuple[dict[str, Any], li
     config_diagnostics = raw.get("__configDiagnostics", []) if isinstance(raw.get("__configDiagnostics"), list) else []
     for diagnostic in config_diagnostics:
         diagnostics.append(SourceDiagnostic(str(diagnostic.get("field") or "settings"), source, str(diagnostic.get("key") or source), bool(diagnostic.get("compatibility", False)), str(diagnostic.get("message") or diagnostic)))
-    for key, value in raw.items():
-        if key == "__configDiagnostics":
-            continue
-        canonical = LEGACY_KEY_MAP.get(key, key)
+    items = [(key, value, LEGACY_KEY_MAP.get(key, key)) for key, value in raw.items() if key != "__configDiagnostics"]
+    items.sort(key=lambda item: item[2] == item[0])
+    for key, value, canonical in items:
         compatibility = canonical != key
         diagnostic_field = "commandTimeoutMs" if canonical == "legacyTimeoutSeconds" else canonical
         if compatibility:
@@ -305,7 +300,10 @@ def normalize_keys(raw: dict[str, Any], source: str) -> tuple[dict[str, Any], li
         if "." in canonical:
             _set_nested(normalized, canonical, value)
         else:
-            normalized[canonical] = value
+            if isinstance(value, dict) and isinstance(normalized.get(canonical), dict):
+                _merge(normalized[canonical], value)
+            else:
+                normalized[canonical] = value
             diagnostics.append(SourceDiagnostic(diagnostic_field, source, key, compatibility))
     return normalized, diagnostics
 
@@ -316,6 +314,14 @@ def _merge(target: dict[str, Any], source: dict[str, Any]) -> None:
             _merge(target[key], value)
         else:
             target[key] = value
+
+
+def _merge_missing(target: dict[str, Any], source: dict[str, Any]) -> None:
+    for key, value in source.items():
+        if key not in target:
+            target[key] = value
+        elif isinstance(value, dict) and isinstance(target.get(key), dict):
+            _merge_missing(target[key], value)
 
 
 def _bool(value: Any, default: bool) -> bool:
@@ -365,6 +371,7 @@ CONFIG_FIELDS = {
     "projectRoots",
     "reuseExisting",
     "tmuxEnabled",
+    "runtimeSelection",
     "launchPiDefault",
     "piBin",
     "commandTimeoutMs",
@@ -397,7 +404,7 @@ def config_editor_metadata() -> dict[str, Any]:
             {
                 "title": "Workspace",
                 "description": "Core workspace and launch behavior.",
-                "defaultOpen": True,
+                "defaultOpen": False,
                 "fields": [
                     {"path": "workspaceRoot", "label": "Workspace root", "control": "text", "placeholder": DEFAULT_WORKSPACE_ROOT},
                     {"path": "piBin", "label": "Pi command", "control": "text", "placeholder": "pi", "help": "Command launched inside tmux with exec. Default is pi; this is not pi-bridge."},
@@ -406,14 +413,15 @@ def config_editor_metadata() -> dict[str, Any]:
                     {"path": "projectRoots", "label": "Project roots", "control": "textarea", "rows": 5, "placeholder": "/home/you/projects\n/home/you/other-projects", "help": "One root per line. These roots are scanned for pepito.toml repositories."},
                     {"path": "enabled", "label": "Workspaces enabled", "control": "checkbox"},
                     {"path": "reuseExisting", "label": "Reuse existing workspace", "control": "checkbox"},
-                    {"path": "tmuxEnabled", "label": "Use tmux sessions", "control": "checkbox"},
+                    {"path": "tmuxEnabled", "label": "Use visible sessions", "control": "checkbox"},
+                    {"path": "runtimeSelection", "label": "Visible runtime", "control": "select", "options": [{"value": "auto", "label": "Auto (Herdr, then tmux)"}, {"value": "tmux", "label": "tmux"}, {"value": "herdr", "label": "Herdr"}], "help": "auto prefers Herdr when HERDR_ENV=1 or HERDR_SOCKET_PATH is set, then falls back to tmux."},
                     {"path": "launchPiDefault", "label": "Launch Pi by default", "control": "checkbox"},
                 ],
             },
             {
                 "title": "Dashboard",
                 "description": "Dashboard display and refresh behavior.",
-                "defaultOpen": True,
+                "defaultOpen": False,
                 "fields": [
                     {"path": "dashboard.defaultMode", "label": "Default mode", "control": "select", "options": [{"value": "list", "label": "List"}, {"value": "detail", "label": "Detail"}]},
                     {"path": "dashboard.refreshIntervalMs", "label": "Refresh interval ms", "control": "number", "min": 1},
@@ -428,7 +436,7 @@ def config_editor_metadata() -> dict[str, Any]:
             {
                 "title": "Bridge control",
                 "description": "pi-session-bridge must be loaded in the launched Pi session. The pi-bridge control client is resolved from PATH by default and is not the Pi launcher.",
-                "defaultOpen": True,
+                "defaultOpen": False,
                 "fields": [
                     {"path": "bridge.discoveryTimeoutMs", "label": "Bridge discovery timeout ms", "control": "number", "min": 1, "help": "How long Hermes waits for the launched Pi session to appear in pi-session-bridge."},
                     {"path": "bridge.enabled", "label": "Bridge control enabled", "control": "checkbox"},
@@ -447,7 +455,7 @@ def config_editor_metadata() -> dict[str, Any]:
             {
                 "title": "Fallback and compatibility",
                 "description": "Degraded transport and migration-window behavior.",
-                "defaultOpen": True,
+                "defaultOpen": False,
                 "fields": [
                     {"path": "compatibility.compatibilityWindow", "label": "Compatibility window", "control": "text", "placeholder": "migration"},
                     {"path": "fallback.enabled", "label": "Fallback enabled", "control": "checkbox"},
@@ -524,6 +532,8 @@ def validate_config_shape(payload: dict[str, Any]) -> None:
                 raise ValueError(f"unknown {section} config field(s): {', '.join(unknown)}")
     if "projectRoots" in payload and not isinstance(payload["projectRoots"], (list, tuple, str)):
         raise ValueError("projectRoots must be a string or array of strings")
+    if "runtimeSelection" in payload and str(payload["runtimeSelection"]).strip().lower() not in {"auto", "tmux", "herdr"}:
+        raise ValueError("runtimeSelection must be one of: auto, tmux, herdr")
 
 
 def canonical_persisted_config(args: dict[str, Any] | None = None, *, validate_roots: bool = False) -> dict[str, Any]:
@@ -566,6 +576,13 @@ def prune_bridge_bin_from_config_object(value: Any) -> None:
         bridge.pop("bin", None)
 
 
+def prune_legacy_aliases_from_config_object(value: Any) -> None:
+    if not isinstance(value, dict):
+        return
+    for key in LEGACY_KEY_MAP:
+        value.pop(key, None)
+
+
 def prune_legacy_bridge_bins(settings: dict[str, Any]) -> None:
     prune_bridge_bin_from_config_object(settings.get("hermesPiWorkspaces"))
     config_root = (((settings.get("vstack") or {}).get("extensionManager") or {}).get("config") or {})
@@ -595,6 +612,7 @@ def persist_config(args: dict[str, Any] | None = None) -> dict[str, Any]:
     current = config_root.setdefault(CANONICAL_CONFIG_KEY, {})
     if not isinstance(current, dict):
         raise ValueError(f"settings field {CONFIG_STORAGE_FORMAT} must be an object")
+    prune_legacy_aliases_from_config_object(current)
     if isinstance(current.get("bridge"), dict):
         current["bridge"].pop("bin", None)
     _merge(current, payload)
@@ -665,6 +683,10 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
     compatibility = merged.get("compatibility") if isinstance(merged.get("compatibility"), dict) else {}
 
     tmux_enabled = _bool(merged.get("tmuxEnabled"), True)
+    runtime_selection = str(merged.get("runtimeSelection") or "auto").strip().lower()
+    if runtime_selection not in {"auto", "tmux", "herdr"}:
+        diagnostics.append({"field": "runtimeSelection", "source": "resolved", "key": "runtimeSelection", "message": "invalid runtimeSelection; defaulting to auto"})
+        runtime_selection = "auto"
     launch_pi_default = _bool(merged.get("launchPiDefault") if "launchPiDefault" in merged else merged.get("launchPi"), True)
     if not tmux_enabled and "launchPiDefault" not in merged and "launchPi" not in merged:
         launch_pi_default = False
@@ -675,6 +697,7 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
         projectRoots=_path_list(merged.get("projectRoots")),
         reuseExisting=_bool(merged.get("reuseExisting"), True),
         tmuxEnabled=tmux_enabled,
+        runtimeSelection=runtime_selection,
         launchPiDefault=launch_pi_default,
         piBin=str(merged.get("piBin") or os.environ.get("PI_BIN") or "pi"),
         commandTimeoutMs=command_timeout,

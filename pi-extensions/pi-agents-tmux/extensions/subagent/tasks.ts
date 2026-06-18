@@ -709,6 +709,27 @@ async function tmux(args: string[]): Promise<{ code: number; stdout: string; std
 	});
 }
 
+async function herdr(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+	return new Promise((resolve) => {
+		const proc = spawn("herdr", args, { shell: false, stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		let stderr = "";
+		proc.stdout.on("data", (data) => (stdout += data.toString()));
+		proc.stderr.on("data", (data) => (stderr += data.toString()));
+		proc.on("close", (code) => resolve({ code: code ?? 0, stdout, stderr }));
+		proc.on("error", (error) => resolve({ code: 1, stdout, stderr: String(error) }));
+	});
+}
+
+async function closeTerminalPaneTarget(entry: PaneRegistryEntry): Promise<void> {
+	if (entry.runtimeKind === "herdr") {
+		await herdr(["pane", "close", entry.paneId]);
+		return;
+	}
+	if (entry.windowId) await tmux(["kill-window", "-t", entry.windowId]);
+	else if (entry.paneId) await tmux(["kill-pane", "-t", entry.paneId]);
+}
+
 async function closeTerminalPaneWindow(runtimeRoot: string, detail: PaneCompletionDetails): Promise<void> {
 	if (!isTerminalTaskStatus(detail.status)) return;
 	const tasks = await readTaskRegistry(runtimeRoot);
@@ -717,8 +738,7 @@ async function closeTerminalPaneWindow(runtimeRoot: string, detail: PaneCompleti
 	await updatePaneRegistry(runtimeRoot, async (registry) => {
 		const entry = registry[detail.agent];
 		if (!entry || !autoClosePersistentPaneOnCompletion(entry.cwd)) return;
-		if (entry.windowId) await tmux(["kill-window", "-t", entry.windowId]);
-		else if (entry.paneId) await tmux(["kill-pane", "-t", entry.paneId]);
+		await closeTerminalPaneTarget(entry);
 		delete registry[entry.agent];
 	});
 }

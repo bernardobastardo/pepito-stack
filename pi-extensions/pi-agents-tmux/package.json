@@ -267,6 +267,20 @@
           "requiresReload": true
         },
         {
+          "key": "persistentPaneRuntime",
+          "label": "Persistent pane runtime",
+          "description": "Visible-pane runtime for pane:true agents. auto prefers Herdr when HERDR_ENV=1 or HERDR_SOCKET_PATH points at a Herdr session, otherwise falls back to tmux when $TMUX is available. bg one-shot agents are unchanged.",
+          "type": "enum",
+          "enumValues": [
+            "auto",
+            "tmux",
+            "herdr"
+          ],
+          "default": "auto",
+          "category": "Persistent panes",
+          "apply": "live"
+        },
+        {
           "key": "persistentPanePlacement",
           "label": "Persistent pane placement",
           "description": "Where persistent pane agents open. split matches existing behavior and subdivides the current tmux window. window opens each agent in a separate tmux window, which behaves like a tab in most tmux status bars.",

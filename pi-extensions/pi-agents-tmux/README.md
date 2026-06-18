@@ -8,7 +8,7 @@ Delegate work to specialized agents from a running Pi session. Agents run either
 
 - `subagent` tool delegates one task, parallel tasks, or sequential chains.
 - `delegate_subagent` is a restricted, single-mode variant child agents can call without gaining full orchestration controls. Engineer agents installed by vstack default to `allowed-subagents: scout` so they can dispatch read-only reconnaissance into a fresh bg lane.
-- Agents with `pane: true` open a visible tmux pane that persists across turns. Other agents run in the background. Spawned Pi sessions use the agent name as the Pi session display name.
+- Agents with `pane: true` open a visible persistent pane. The default `persistentPaneRuntime: auto` uses Herdr when Pi is running inside/against Herdr (`HERDR_ENV=1` or `HERDR_SOCKET_PATH`) and falls back to tmux when `$TMUX` is available. Other agents run in the background. Spawned Pi sessions use the agent name as the Pi session display name.
 - `/agents` browser lists agents for the selected scope with static detail, Monitor task traces, and one-key launch.
 - Monitor groups tasks by session (pane, bg lane, bg one-shot) under expandable Active and Completed sections, with active sessions first and newest invocations first inside each section; repeated same-agent launches get session numbers and task numbers reset per session. Steering/follow-up delivery mode is shown in expanded rows and trace metadata.
 - Chat completion rows show actual results, never a repeat of the original request.
@@ -44,7 +44,20 @@ vstack add vanillagreencom/vstack --pi-extension pi-agents-tmux --harness pi -y
 
 Restart Pi after installation.
 
-Persistent panes require running Pi inside tmux.
+Persistent panes require a visible runtime: Herdr or tmux. With `persistentPaneRuntime: auto` the extension prefers Herdr when `HERDR_ENV=1` or `HERDR_SOCKET_PATH` indicates a reachable Herdr session, then falls back to tmux when `$TMUX` is present. If neither runtime is available and a `pane: true` agent is requested, the tool returns an actionable error instead of silently launching a bg worker.
+
+Herdr users should keep pane movement on `ctrl-alt+h/j/k/l` rather than raw `ctrl+h/j/k/l`; raw control keys are common shell/editor bindings (readline backspace, vim window movement, nvim/tmux bridges) and stealing them makes the terminal feel broken. Recommended Herdr command mappings:
+
+| Action | Suggested key |
+| --- | --- |
+| `workspace_picker` | `alt+w` |
+| `switch_workspace` | `alt+shift+w` |
+| `previous_agent` | `alt+[` |
+| `next_agent` | `alt+]` |
+| `focus_agent` | `alt+enter` |
+| pane movement | `ctrl-alt+h/j/k/l` |
+
+Optional nvim-like navigation: bind workspace picker/switching to your preferred leader chord, keep previous/next agent on bracket-style keys, and reserve `ctrl-h/j/k/l` for editor-local splits.
 
 ## Commands
 
@@ -177,6 +190,7 @@ There is one execution-concurrency knob — `maxConcurrency` — and it caps con
 
 | Setting | What it does |
 | --- | --- |
+| Pane runtime | `auto` prefers Herdr when `HERDR_ENV=1` or `HERDR_SOCKET_PATH` is set, otherwise tmux when `$TMUX` is available. Set `tmux` or `herdr` to force one backend. |
 | Completion poll interval | Parent poll rate for pane completion files. |
 | Child inbox poll interval | Child pane poll rate for incoming tasks. |
 | Force session bridge for panes | Load `pi-session-bridge` in pane launchers so steering keeps working. |

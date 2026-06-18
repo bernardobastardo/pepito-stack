@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { sanitizeCwdSnapshot } from "./cwd-snapshot.js";
 import type { CwdSnapshot } from "./types.js";
 
@@ -24,6 +25,7 @@ const ACTIVITY_BROKER_SYMBOL = Symbol.for("vstack.pi.activity");
 
 export function publishSubagentActivity(eventName: string, payload: Record<string, unknown>): void {
 	try {
+		publishHerdrStatus(eventName, payload);
 		const broker = activityBroker();
 		if (!broker) return;
 		const event = buildSubagentActivity(eventName, payload);
@@ -60,6 +62,24 @@ function activityBroker(): PiActivityBroker | undefined {
 	return broker && typeof broker === "object" && typeof (broker as PiActivityBroker).publish === "function"
 		? broker as PiActivityBroker
 		: undefined;
+}
+
+function publishHerdrStatus(eventName: string, payload: Record<string, unknown>): void {
+	if (payload.paneRuntime !== "herdr") return;
+	const paneId = stringValue(payload.paneId);
+	if (!paneId) return;
+	const status = herdrStatusFor(eventName, stringValue(payload.status), stringValue(payload.reason));
+	if (!status) return;
+	const proc = spawn("herdr", ["pane", "status", paneId, status], { stdio: "ignore" });
+	proc.on("error", () => undefined);
+	proc.unref?.();
+}
+
+function herdrStatusFor(eventName: string, status?: string, reason?: string): "working" | "blocked" | "done" | undefined {
+	if (eventName === "subagents:created" || eventName === "subagents:queued" || eventName === "subagents:started") return "working";
+	if (eventName === "subagents:needs_completion" || eventName === "subagents:rate_limited" || status === "blocked" || reason === "pane-cwd-stale") return "blocked";
+	if (eventName === "subagents:completed" || eventName === "subagents:failed" || status === "completed" || status === "failed" || status === "aborted") return "done";
+	return undefined;
 }
 
 function activityType(eventName: string, status?: string, reason?: string): string | null {
@@ -144,7 +164,7 @@ function detailsFor(type: string, eventName: string, payload: Record<string, unk
 		reason: payload.reason,
 		status: payload.status,
 	};
-	for (const key of ["runtimeRoot", "transcriptPath", "completionPath", "sessionFile", "sessionKey", "sessionMode", "model", "effort", "error", "cwdPid", "expectedCwd", "actualCwd", "actualCwdRaw", "cwdReason", "reset_source", "reset_at_ms", "degraded_reset_source"] as const) {
+	for (const key of ["runtimeRoot", "paneRuntime", "transcriptPath", "completionPath", "sessionFile", "sessionKey", "sessionMode", "model", "effort", "error", "cwdPid", "expectedCwd", "actualCwd", "actualCwdRaw", "cwdReason", "reset_source", "reset_at_ms", "degraded_reset_source"] as const) {
 		if (payload[key] !== undefined) details[key] = payload[key];
 	}
 	const cwdSnapshot = cwdSnapshotDetails(payload.cwdSnapshot);
