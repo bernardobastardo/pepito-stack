@@ -2,15 +2,26 @@
 
 TASK_ID = {
     "type": "string",
-    "description": "Optional task id/description slug. If omitted, Hermes generates PROJECTKEY-<hash>. If provided without the project-key prefix, Hermes prefixes it.",
+    "description": "Workspace task id. New create calls generate a sequential PROJECTKEY-L-0001-style id internally when one is not provided by legacy direct callers.",
 }
+
+PROJECT_KEY = {
+    "type": "string",
+    "description": "Required project key from pepito.toml [project].key. Hermes discovers matching repos internally; matching is case-insensitive, with [project].name as fallback.",
+}
+
+CWD = {"type": "string", "description": "Caller cwd/launch context for resolving project-scoped configuration."}
 
 PROMPT = {"type": "string", "description": "Instruction or prompt to send to the workspace harness. Built-in Pi receives the initial prompt via launch argv so the visible TUI opens normally; optional protocol transports remain configurable."}
 
-REPOS = {
-    "type": "array",
-    "items": {"type": "string"},
-    "description": "Compatibility escape hatch for explicit git repository paths. Normal callers should omit this; Hermes discovers repos from projectRoots and mandatory projectKey.",
+CREATE_HARNESS = {
+    "oneOf": [{"type": "string"}, {"type": "object"}],
+    "description": "Optional harness selector. Built-ins include pi, claude-code, opencode, and codex. Objects may include id, label, command/argv, env, protocol/communication, and initialPromptMode.",
+}
+
+PROJECT_FILTER_PROPS = {
+    "projectKey": PROJECT_KEY,
+    "project_key": PROJECT_KEY,
 }
 
 COMMON_CONFIG_PROPS = {
@@ -53,36 +64,21 @@ COMMON_CONFIG_PROPS = {
 }
 
 COMMON_CREATE_PROPS = {
-    "taskRef": TASK_ID,
-    "task_id": TASK_ID,
-    "projectKey": {"type": "string", "description": "Required project key from pepito.toml [project].key. Hermes discovers matching repos internally; matching is case-insensitive, with [project].name as fallback."},
-    "project_key": {"type": "string", "description": "Compatibility alias for projectKey."},
-    "repos": REPOS,
-    "prompt": {"type": "string", "description": "Optional initial prompt text for the workspace. By default Hermes creates the selected visible runtime and launches Pi with the prompt as an argv argument, so the normal TUI opens and starts processing immediately."},
-    "taskDescription": {"type": "string", "description": "Optional human slug appended to auto-generated task ids, e.g. GRU-a1b2c3-fix-login."},
-    "task_description": {"type": "string", "description": "Compatibility alias for taskDescription."},
-    "prompt_file": {"type": "string", "description": "Explicit debug/audit prompt source file to read into the inline prompt. Normal sends do not require or create .md prompt files."},
-    "cwd": {"type": "string", "description": "Caller cwd/launch context for resolving project-scoped configuration."},
-    "requested_by": {"type": "string", "description": "External caller identity, e.g. hermes, jira, or another orchestrator."},
-    "request_id": {"type": "string", "description": "Idempotency/correlation id for the external request."},
-    "baseBranch": {"type": "string", "description": "Canonical git base branch/ref."},
-    "base_branch": {"type": "string", "description": "Compatibility alias for baseBranch."},
-    "urgent": {"type": "boolean", "description": "Use urgent branch policy when configured."},
-    "dryRun": {"type": "boolean", "description": "Canonical plan without creating branches/worktrees."},
-    "dry_run": {"type": "boolean", "description": "Compatibility alias for dryRun."},
-    **COMMON_CONFIG_PROPS,
+    "project_key": PROJECT_KEY,
+    "prompt": PROMPT,
+    "harness": CREATE_HARNESS,
 }
 
 PI_WORKSPACE_CREATE = {
     "name": "pi_workspace_create",
-    "description": "Deterministically resolve configured projectRoots, read pepito.toml internally, generate/prefix the task id when needed, create/reuse worktrees and branches, then create a Herdr session, launch the selected harness command, and send any prompt inline through Herdr when available. AI callers should only call this tool; legacy skills/manual find/read/tmux steps are not part of this path.",
-    "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS, "required": ["projectKey"]},
+    "description": "Create or reuse a coding workspace from a required project_key plus optional prompt and harness. Hermes discovers repos from config and generates the sequential task id internally, so callers do not supply task, repo, cwd, or prompt-file inputs.",
+    "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS, "required": ["project_key"]},
 }
 
 PI_WORKSPACE_LIST = {
     "name": "pi_workspace_list",
     "description": "List Hermes-owned and compatible legacy coding workspaces from workspaceRoot metadata.",
-    "parameters": {"type": "object", "properties": {**COMMON_CONFIG_PROPS, "projectKey": COMMON_CREATE_PROPS["projectKey"], "project_key": COMMON_CREATE_PROPS["project_key"], "status": {"type": "string"}}},
+    "parameters": {"type": "object", "properties": {**COMMON_CONFIG_PROPS, **PROJECT_FILTER_PROPS, "status": {"type": "string"}}},
 }
 
 PI_WORKSPACE_STATE = {
@@ -127,17 +123,17 @@ CONFIG_PAYLOAD = {
 PI_WORKSPACE_CONFIG_GET = {
     "name": "pi_workspace_config_get",
     "description": "Return effective Hermes Coding Workspaces config, source diagnostics, and the target settings path for user/project scope.",
-    "parameters": {"type": "object", "properties": {"scope": CONFIG_SCOPE, "cwd": COMMON_CREATE_PROPS["cwd"], **COMMON_CONFIG_PROPS}},
+    "parameters": {"type": "object", "properties": {"scope": CONFIG_SCOPE, "cwd": CWD, **COMMON_CONFIG_PROPS}},
 }
 PI_WORKSPACE_CONFIG_VALIDATE = {
     "name": "pi_workspace_config_validate",
     "description": "Validate a Hermes Coding Workspaces config payload without persisting it.",
-    "parameters": {"type": "object", "properties": {"scope": CONFIG_SCOPE, "cwd": COMMON_CREATE_PROPS["cwd"], "config": CONFIG_PAYLOAD, **COMMON_CONFIG_PROPS}},
+    "parameters": {"type": "object", "properties": {"scope": CONFIG_SCOPE, "cwd": CWD, "config": CONFIG_PAYLOAD, **COMMON_CONFIG_PROPS}},
 }
 PI_WORKSPACE_CONFIG_SET = {
     "name": "pi_workspace_config_set",
     "description": "Persist canonical Hermes Coding Workspaces config to user settings or nearest project .pi/settings.json while preserving unrelated settings.",
-    "parameters": {"type": "object", "properties": {"scope": CONFIG_SCOPE, "cwd": COMMON_CREATE_PROPS["cwd"], "config": CONFIG_PAYLOAD, **COMMON_CONFIG_PROPS}},
+    "parameters": {"type": "object", "properties": {"scope": CONFIG_SCOPE, "cwd": CWD, "config": CONFIG_PAYLOAD, **COMMON_CONFIG_PROPS}},
 }
 
 DASHBOARD_ACTION = {"type": "string", "enum": ["send", "follow-up", "steer", "abort", "stop", "attach", "open", "clean", "inspect", "refresh"], "description": "Dashboard action. `open` launches/reuses the selected Herdr harness session by default and can send payload.prompt inline through Herdr."}

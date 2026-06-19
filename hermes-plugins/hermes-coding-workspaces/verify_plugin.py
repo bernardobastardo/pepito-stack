@@ -318,6 +318,9 @@ const sandbox = {
     assert expected_routes <= route_paths, {"expected": sorted(expected_routes), "actual": sorted(str(path) for path in route_paths)}
 
     handlers = {tool["name"]: tool["handler"] for tool in ctx.tools}
+    create_props = module.schemas.PI_WORKSPACE_CREATE["parameters"]["properties"]
+    assert set(create_props) == {"project_key", "prompt", "harness"}, create_props
+    assert module.schemas.PI_WORKSPACE_CREATE["parameters"].get("required", []) == ["project_key"], module.schemas.PI_WORKSPACE_CREATE
     for schema_name in ("PI_WORKSPACE_STATE", "PI_WORKSPACE_HISTORY", "PI_WORKSPACE_CLEAN", "PI_WORKSPACE_DASHBOARD_DETAIL", "PI_WORKSPACE_DASHBOARD_CAPABILITIES"):
         required = getattr(module.schemas, schema_name)["parameters"].get("required", [])
         assert "taskRef" not in required, (schema_name, required)
@@ -412,6 +415,20 @@ const sandbox = {
                 assert "ambiguous project name fallback" in str(exc), exc
             else:
                 raise AssertionError("ambiguous project name fallback should fail")
+
+            seq_settings_dir = tmp / "sequential-create-pi-agent"
+            seq_workspace_root = tmp / "sequential-create-workspaces"
+            os.environ["PI_CODING_AGENT_DIR"] = str(seq_settings_dir)
+            make_settings(seq_settings_dir / "settings.json", "hermes-coding-workspaces", {"workspaceRoot": str(seq_workspace_root), "projectRoots": [str(discovery_root)]})
+            first_sequence = json.loads(handlers["pi_workspace_create"]({"project_key": "casekey", "prompt": "first sequence", "dryRun": True}))
+            second_sequence = json.loads(handlers["pi_workspace_create"]({"project_key": "casekey", "prompt": "second sequence", "dryRun": True}))
+            assert first_sequence["success"] is True and second_sequence["success"] is True, (first_sequence, second_sequence)
+            assert first_sequence["data"]["taskRef"] == "CASEKEY-L-0001", first_sequence
+            assert second_sequence["data"]["taskRef"] == "CASEKEY-L-0002", second_sequence
+            assert first_sequence["data"]["repos"][0]["sourceRealpath"] == str(case_repo.resolve()), first_sequence
+            assert first_sequence["data"]["repos"][0]["branch"] == "CASEKEY-L-0001", first_sequence
+            os.environ["PI_CODING_AGENT_DIR"] = str(pi_dir)
+
             deterministic_workspace_root = tmp / "deterministic-workspaces"
             original_run = module.workspace_manager.run
             original_which = module.workspace_manager.shutil.which
@@ -581,12 +598,12 @@ const sandbox = {
             assert default_harness["data"]["harness"]["id"] == "codex", default_harness
             assert project_harness["success"] is True, project_harness
             assert project_harness["data"]["harness"]["id"] == "pi", project_harness
-            assert default_harness["data"]["herdr"]["launch"]["agentName"] == "default-harness-codex", default_harness
-            assert project_harness["data"]["herdr"]["launch"]["agentName"] == "project-harness-pi", project_harness
-            assert default_harness["data"]["herdr"]["launch"]["commands"]["agent"][3] == "default-harness-codex", default_harness
-            assert project_harness["data"]["herdr"]["launch"]["commands"]["agent"][3] == "project-harness-pi", project_harness
-            assert default_harness["data"]["herdr"]["launch"]["commands"]["agent"][-2:] == ["--", "codex"], default_harness
-            assert project_harness["data"]["herdr"]["launch"]["commands"]["agent"][-3:] == ["--", "pi", "project harness"], project_harness
+            assert default_harness["data"]["herdr"]["launch"]["agentName"] == "default-harness-case-codex", default_harness
+            assert project_harness["data"]["herdr"]["launch"]["agentName"] == "project-harness-case-pi", project_harness
+            assert default_harness["data"]["herdr"]["launch"]["commands"]["agent"][3] == "default-harness-case-codex", default_harness
+            assert project_harness["data"]["herdr"]["launch"]["commands"]["agent"][3] == "project-harness-case-pi", project_harness
+            assert default_harness["data"]["herdr"]["launch"]["commands"]["agent"][-3:] == ["--", "codex", "default harness"], default_harness
+            assert project_harness["data"]["herdr"]["launch"]["commands"]["agent"][-2:] == ["--", "pi"], project_harness
 
             saved_missing_which = module.herdr_client.shutil.which
             try:

@@ -6,8 +6,9 @@ Hermes plugin for Herdr-backed coding workspaces. Hermes owns repository discove
 
 ```text
 Hermes plugin
-  -> accept one required project key (plus optional prompt/task ref/harness)
+  -> accept one required project_key (plus optional prompt/harness)
   -> discover matching git repositories from configured projectRoots
+  -> generate a sequential PROJECTKEY-L-0001-style task id internally
   -> create/reuse task branch + git worktree
   -> write .pepito-workspace.yaml metadata and inline prompt history
   -> ask Herdr to create workspace/tab/pane
@@ -54,7 +55,7 @@ Owned by this Hermes plugin:
 - project/repo discovery from configured `project_roots`/`projectRoots` and `pepito.toml`;
 - compatibility explicit repo path handling via `repos`; normal callers do not pass repo/cwd;
 - workspace root resolution from config;
-- task id generation/prefixing as `<PROJECTKEY>-<hash>` or `<PROJECTKEY>-<taskRef>`;
+- task id generation/prefixing as `<PROJECTKEY>-L-0001` and upward;
 - git branch and worktree creation/reuse;
 - `.pepito-workspace.yaml` metadata plus `.pepito/history.jsonl` and `.pepito/result.json` inspection;
 - selected harness configuration and launch requests;
@@ -76,25 +77,14 @@ Not owned by Pi anymore:
 
 ## Create examples
 
-Normal caller input is intentionally small: `projectKey` is required; `prompt`, `taskRef`/`taskDescription`, and `harness` are optional. Repos, cwd, workspace root, Herdr details, and defaults come from config.
+Normal caller input is intentionally small: `project_key` is required; `prompt` and `harness` are optional. Repos, cwd, workspace root, Herdr details, and defaults come from config.
 
-Auto-generated task id (`PEPITO-<hash>`):
+Auto-generated task id (`PEPITO-L-0001`):
 
 ```json
 {
-  "projectKey": "pepito",
+  "project_key": "pepito",
   "prompt": "Implement the task."
-}
-```
-
-Caller-provided task slug gets prefixed (`PEPITO-fix-login`):
-
-```json
-{
-  "projectKey": "pepito",
-  "taskRef": "fix-login",
-  "harness": "codex",
-  "prompt": "Fix the login flow."
 }
 ```
 
@@ -102,7 +92,7 @@ A custom harness command can still be selected explicitly:
 
 ```json
 {
-  "projectKey": "pepito",
+  "project_key": "pepito",
   "harness": {
     "id": "my-agent",
     "label": "My Agent",

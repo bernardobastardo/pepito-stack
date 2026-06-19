@@ -123,3 +123,45 @@
 ### Remaining Tasks
 
 - No additional apply tasks remain in this focused follow-up bugfix.
+
+## Focused Bugfix: Simplified create contract
+
+### Workload / Work-Unit Boundary
+
+- Step: standalone focused `sdd-apply` bugfix for the public create contract.
+- Scope decision: limit changes to the Hermes coding workspaces package, public create schema, sequential task-id generation, and directly related validation/docs.
+- Boundary: no `vstack.toml` edits, no package rename, no broad runtime refactor, and no live Herdr workspace smoke were performed.
+
+### Completed Tasks
+
+- Simplified `pi_workspace_create` / `coding_workspace_create` to expose only the public `project_key` input with optional `prompt` and `harness`.
+- Implemented sequential project-scoped task ids in the form `PROJECTKEY-L-0001` via a repo-local counter file under the workspace root.
+- Kept legacy direct-call compatibility in the backend path for existing non-public callers while removing those inputs from the public create schema.
+- Updated create-focused verification and user-facing create examples to reflect the simplified contract and sequential ids.
+
+### Files Changed
+
+- `hermes-plugins/hermes-coding-workspaces/schemas.py`
+- `hermes-plugins/hermes-coding-workspaces/workspace_manager.py`
+- `hermes-plugins/hermes-coding-workspaces/verify_plugin.py`
+- `hermes-plugins/hermes-coding-workspaces/README.md`
+- `hermes-plugins/hermes-coding-workspaces/docs/validation.md`
+- `openspec/changes/archive/2026-06-18-herdr-coding-workspaces/apply-progress.md`
+
+### Validation Evidence
+
+| Command / Check | Result |
+|---|---|
+| `python -m compileall -q hermes-plugins/hermes-coding-workspaces` | Passed. |
+| `python hermes-plugins/hermes-coding-workspaces/verify_plugin.py` | Passed; final JSON reported `native_workspace_verification: ok`. Intentional dashboard API error-probe tracebacks appeared during smoke coverage. |
+| `node scripts/verify-vstack-migration.mjs` | Passed; `vstack migration inventory OK`. |
+| `git status --short` | Passed; showed only the expected modified Hermes workspace files and this progress note. |
+
+### Deviations From Design
+
+- The public create schema is narrower than the older migration-era contract and intentionally omits task/repo/cwd/prompt-file inputs.
+- The backend still accepts legacy direct-call task identifiers so existing internal paths do not break during migration.
+
+### Remaining Tasks
+
+- No additional apply tasks remain for this focused create-contract bugfix.

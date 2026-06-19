@@ -14,6 +14,11 @@ import re
 import secrets
 import shutil
 import subprocess
+
+try:
+    import fcntl
+except ModuleNotFoundError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -124,23 +129,61 @@ def validate_task_ref(value: str) -> str:
     return task_id
 
 
-def generated_task_ref(project_key: str, description: str | None = None) -> str:
-    """Create a compact task id from the mandatory project key plus entropy."""
-    prefix = normalize_slug(project_key.upper(), "TASK").replace("_", "-")[:16] or "TASK"
-    suffix = secrets.token_hex(3)
-    desc = normalize_slug(description or "", "")[:40].strip("-._")
-    raw = f"{prefix}-{suffix}" + (f"-{desc}" if desc else "")
-    return validate_task_ref(raw[:96].strip("-._"))
+def task_ref_prefix(project_key: str) -> str:
+    prefix = re.sub(r"[^A-Z0-9]+", "-", str(project_key or "").upper()).strip("-")
+    return prefix[:24] or "TASK"
 
 
-def task_ref_from_args(args: dict[str, Any], project_key: str) -> str:
+def task_counter_path(workspace_root: Path, project_key: str) -> Path:
+    return workspace_root / ".pepito" / "task-counters" / f"{normalize_project_key(project_key)}.txt"
+
+
+def _read_task_counter(handle: Any) -> int:
+    handle.seek(0)
+    raw = handle.read().strip()
+    try:
+        return max(0, int(raw))
+    except Exception:
+        return 0
+
+
+def next_project_sequence(workspace_root: Path, project_key: str, *, consume: bool = True) -> int:
+    counter = task_counter_path(workspace_root, project_key)
+    counter.parent.mkdir(parents=True, exist_ok=True)
+    if not consume and not counter.exists():
+        return 1
+    with counter.open("a+", encoding="utf8") as handle:
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            current = _read_task_counter(handle)
+            next_value = current + 1
+            if consume:
+                handle.seek(0)
+                handle.truncate()
+                handle.write(str(next_value))
+                handle.flush()
+                os.fsync(handle.fileno())
+            return next_value
+        finally:
+            if fcntl is not None:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def generated_task_ref(project_key: str, workspace_root: Path, description: str | None = None, *, consume: bool = True) -> str:
+    """Create a sequential project-scoped task id like KEY-L-0001."""
+    del description
+    sequence = next_project_sequence(workspace_root, project_key, consume=consume)
+    raw = f"{task_ref_prefix(project_key)}-L-{sequence:04d}"
+    return validate_task_ref(raw)
+
+
+def task_ref_from_args(args: dict[str, Any], project_key: str, workspace_root: Path, *, consume: bool = True) -> str:
     task_source = args.get("task_id") or args.get("taskRef") or args.get("task")
     if task_source is None or not str(task_source).strip():
         description = args.get("description") or args.get("taskDescription") or args.get("task_description")
-        return generated_task_ref(project_key, str(description) if description else None)
-    # Explicit taskRef is a compatibility escape hatch and is used as-is.
-    # New/simple callers should omit it and optionally pass taskDescription so
-    # Hermes generates PROJECTKEY-<hash>[-description].
+        return generated_task_ref(project_key, workspace_root, str(description) if description else None, consume=consume)
+    # Explicit taskRef remains a compatibility escape hatch for direct callers.
     return validate_task_ref(str(task_source))
 
 
@@ -485,12 +528,13 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
     repos = repos_from_args(args, settings, project_key)
     if (raw_project_key is None or not str(raw_project_key).strip()) and repos:
         project_key = repos[0].project_key
-    task_ref = task_ref_from_args(args, project_key)
+
+    workspace_root = settings["workspace_root"]
+    task_ref = task_ref_from_args(args, project_key, workspace_root)
     project_harness = repo_harness_config(repos, settings)
     if project_harness is not None and args.get("harness") is None:
         settings["harness"] = project_harness
 
-    workspace_root = settings["workspace_root"]
     workspace_root.mkdir(parents=True, exist_ok=True)
     task_workspace = workspace_root / task_ref
     reuse = bool(args.get("reuse", args.get("reuseExisting", settings["reuse_existing"])))

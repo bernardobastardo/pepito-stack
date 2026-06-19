@@ -79,18 +79,18 @@ herdr workspace close w8
 
 Use the generic workspace creation tool for live validation when live workspaces are acceptable:
 
-1. `coding_workspace_create(projectKey="gru", prompt="...", taskRef="optional-slug", harness="opencode")`
-2. `coding_workspace_state(taskRef="t_example001", workspaceRoot=...)`
+1. `coding_workspace_create(project_key="gru", prompt="...", harness="opencode")`
+2. `coding_workspace_state(taskRef="GRU-L-0001", workspaceRoot=...)`
 3. `coding_workspace_list(workspaceRoot=...)`
-4. `coding_workspace_follow_up(taskRef="t_example001", prompt=...)`
-5. `coding_workspace_history(taskRef="t_example001", workspaceRoot=...)`
+4. `coding_workspace_follow_up(taskRef="GRU-L-0001", prompt=...)`
+5. `coding_workspace_history(taskRef="GRU-L-0001", workspaceRoot=...)`
 
 The previous `pi_workspace_*` names remain valid compatibility aliases for the same handlers.
 
 Expected generic state:
 
 ```text
-taskRef: GRU-<hash> or GRU-optional-slug
+taskRef: GRU-L-0001
 metadata: .pepito-workspace.yaml kind=pepito-workspace
 branch: same as taskRef
 worktree: <workspaceRoot>/<taskRef>/<repo_id>
@@ -106,7 +106,7 @@ prompt deliveryMethod: herdr
 The plugin creates and manages:
 
 - workspace directory under the configured `workspaceRoot`;
-- git branch named with generated/prefixed `taskRef` (`<PROJECTKEY>-<hash>` or `<PROJECTKEY>-<slug>`);
+- git branch named with generated/prefixed `taskRef` (`<PROJECTKEY>-L-0001` and upward);
 - git worktree under `<workspaceRoot>/<taskRef>/<repo_id>`;
 - `.pepito-workspace.yaml` metadata;
 - inline prompt records in metadata/history;
