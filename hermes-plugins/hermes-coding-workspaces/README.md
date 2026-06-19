@@ -77,13 +77,14 @@ Not owned by Pi anymore:
 
 ## Create examples
 
-Normal caller input is intentionally small: `project_key` is required; `prompt` and `harness` are optional. Repos, cwd, workspace root, Herdr details, and defaults come from config. The middle task-id token comes from `taskIdMiddleToken` in plugin settings, and it defaults to `L`.
+Normal caller input is intentionally small: `project_key` is required; `name`, `prompt`, and `harness` are optional. Repos, cwd, workspace root, Herdr details, and defaults come from config.
 
 Auto-generated task id (`PEPITO-L-0001` by default):
 
 ```json
 {
   "project_key": "pepito",
+  "name": "Fix sync",
   "prompt": "Implement the task."
 }
 ```
@@ -111,7 +112,7 @@ Metadata is written as JSON-compatible YAML at:
 <workspaceRoot>/<taskRef>/.pepito-workspace.yaml
 ```
 
-Prompt text is stored inline in metadata/history for normal tool sends. The delivery record uses `deliveryMethod: "herdr"` when Herdr accepts the prompt. Explicit `.pepito/prompts/*.md` files are reserved for debug/audit callers and are not the default prompt transport.
+Prompt text is stored inline in metadata/history for normal tool sends. `name` is the short human label for lists and dashboard views; `prompt` stays the long description/instruction. The delivery record uses `deliveryMethod: "herdr"` when Herdr accepts the prompt. Explicit `.pepito/prompts/*.md` files are reserved for debug/audit callers and are not the default prompt transport.
 
 A harness may write a result artifact at:
 
@@ -163,7 +164,7 @@ Initial prompts for the built-in Pi harness are appended to the launch argv (`pi
 
 Dashboard projections are read-only and rebuildable from `.pepito-workspace.yaml`, `.pepito/history.jsonl`, `.pepito/result.json`, Herdr runtime ids/status, and legacy compatibility evidence. They are not persisted as authoritative state.
 
-Dashboard item states include `active`, `inactive`, `running`, `thinking`, `waiting`, `error`, and `unknown`. Each item includes selected harness identity, Herdr pane/workspace ids when recorded, Herdr transport status, `stateReason`, diagnostics, degraded markers, `refreshedAt`, and action availability for `send`, `follow-up`, `steer`, `abort`, `stop`, `attach`, `open`, `clean`, `inspect`, and `refresh`.
+Dashboard item states include `active`, `inactive`, `running`, `thinking`, `waiting`, `error`, and `unknown`. Each item includes the short workspace `name`, `taskRef`, selected harness identity, Herdr pane/workspace ids when recorded, Herdr transport status, `stateReason`, diagnostics, degraded markers, `refreshedAt`, and action availability for `send`, `follow-up`, `steer`, `abort`, `stop`, `attach`, `open`, `clean`, `inspect`, and `refresh`.
 
 The Hermes web dashboard discovers the plugin through `dashboard/manifest.json`. The bundle at `dashboard/dist/index.js` registers the `hermes-coding-workspaces` tab and calls backend routes mounted from `dashboard/plugin_api.py` under `/api/plugins/hermes-coding-workspaces/`.
 

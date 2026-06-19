@@ -172,7 +172,8 @@
               return h("div", { key: item.taskRef || item.workspacePath, className: "rounded-lg border border-border p-3" },
                 h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
                   h("div", null,
-                    h("div", { className: "font-medium" }, item.taskRef || "unknown task"),
+                    h("div", { className: "font-medium" }, item.name || item.taskRef || "unknown task"),
+                    item.name && item.taskRef ? h("div", { className: "text-xs text-muted-foreground" }, "Task ID: " + item.taskRef) : null,
                     h("div", { className: "break-all text-xs text-muted-foreground" }, item.workspacePath || "")
                   ),
                   h(Badge, { variant: "outline", className: statusClass(item.state) }, item.state || "unknown")

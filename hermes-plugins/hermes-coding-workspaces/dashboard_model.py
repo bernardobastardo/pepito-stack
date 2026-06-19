@@ -13,8 +13,11 @@ def dashboard_item(snapshot: dict[str, Any], config: dict[str, Any] | None = Non
     metadata = snapshot.get("metadata", {})
     herdr = snapshot.get("herdr", {}) if isinstance(snapshot.get("herdr"), dict) else {}
     harness = _harness(metadata, herdr)
+    task_ref = str(snapshot.get("taskRef") or metadata.get("taskRef") or "unknown task")
+    name = str(metadata.get("name") or metadata.get("taskName") or task_ref)
     return {
-        "taskRef": snapshot.get("taskRef"),
+        "taskRef": task_ref,
+        "name": name,
         "projectKey": metadata.get("projectKey"),
         "state": state,
         "workspaceState": snapshot.get("workspaceState"),

@@ -190,6 +190,16 @@ def task_ref_from_args(args: dict[str, Any], project_key: str, workspace_root: P
     return validate_task_ref(str(task_source))
 
 
+def workspace_name_from_args(args: dict[str, Any], task_ref: str, current_name: Any = None) -> str:
+    raw_name = args.get("name") or args.get("taskName")
+    if raw_name is not None and str(raw_name).strip():
+        name = re.sub(r"\s+", " ", str(raw_name).strip())
+        return name[:80] or task_ref
+    if current_name is not None and str(current_name).strip():
+        return re.sub(r"\s+", " ", str(current_name).strip())[:80] or task_ref
+    return task_ref
+
+
 def load_settings(args: dict[str, Any], require_project_roots: bool = False) -> dict[str, Any]:
     try:
         return resolve_config(args, require_project_roots=require_project_roots).to_legacy_settings()
@@ -544,6 +554,7 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
     dry_run = bool(args.get("dry_run", args.get("dryRun", False)))
     if reuse and not dry_run and metadata_path(task_workspace).exists():
         existing = read_metadata(task_workspace)
+        existing["name"] = workspace_name_from_args(args, task_ref, existing.get("name"))
         apply_launch_and_prompt(task_workspace, existing, args, settings, prompt, kind="initial", record_undelivered_prompt=False)
         return {"success": True, "summary": f"Workspace {task_ref} reused with {len(existing.get('repos', []))} repo(s).", "data": existing | {"metadataPath": str(metadata_path(task_workspace)), "reused": True}}
     base_branch_arg = args.get("base_branch") or args.get("baseBranch")
@@ -587,6 +598,7 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
         "schemaVersion": METADATA_SCHEMA_VERSION,
         "kind": METADATA_KIND,
         "taskRef": task_ref,
+        "name": workspace_name_from_args(args, task_ref),
         "projectKey": project_key,
         "projectResolution": {"requested": project_key, "match": project_match, "source": "explicit-repos" if args.get("repos") else "configured-projectRoots"},
         "status": "draft" if dry_run else "ready",
@@ -1029,7 +1041,7 @@ def list_workspaces(args: dict[str, Any]) -> dict[str, Any]:
                     continue
                 if args.get("status") and md.get("status") != args.get("status"):
                     continue
-                entries.append(md)
+                entries.append(md | {"name": workspace_name_from_args({}, str(md.get("taskRef") or child.name), md.get("name"))})
             except Exception as exc:
                 skipped.append({"path": str(child), "reason": str(exc)})
     return {"success": True, "data": {"entries": entries, "skipped": skipped[:20], "workspaceRoot": str(root), "configDiagnostics": settings.get("config_diagnostics", [])}}
@@ -1046,7 +1058,8 @@ def state_workspace(args: dict[str, Any]) -> dict[str, Any]:
     from .config import resolve_config
 
     snapshot = build_snapshot(task_path, md, resolve_config(args)).to_dict()
-    return {"success": True, "data": {"metadata": md, "taskWorkspacePath": str(task_path), "taskWorkspaceExists": task_path.exists(), "repos": repos, "herdrStatus": snapshot.get("herdr", {}).get("status"), "herdrPaneId": snapshot.get("herdr", {}).get("paneId"), "harness": snapshot.get("herdr", {}).get("harness") or md.get("harness"), "legacyTmuxAlive": snapshot.get("tmux", {}).get("status") == "alive", "snapshot": snapshot}}
+    metadata = md | {"name": workspace_name_from_args({}, task_id, md.get("name"))}
+    return {"success": True, "data": {"metadata": metadata, "taskWorkspacePath": str(task_path), "taskWorkspaceExists": task_path.exists(), "repos": repos, "herdrStatus": snapshot.get("herdr", {}).get("status"), "herdrPaneId": snapshot.get("herdr", {}).get("paneId"), "harness": snapshot.get("herdr", {}).get("harness") or md.get("harness"), "legacyTmuxAlive": snapshot.get("tmux", {}).get("status") == "alive", "snapshot": snapshot}}
 
 
 def prompt_command(args: dict[str, Any], kind: str) -> dict[str, Any]:
@@ -1072,7 +1085,7 @@ def history_workspace(args: dict[str, Any]) -> dict[str, Any]:
                 except Exception:
                     events.append({"raw": line})
     limit = int(args.get("limit") or max(len(prompts), len(events)) or 100)
-    return {"success": True, "data": {"taskRef": md.get("taskRef"), "prompts": prompts[-limit:], "events": events[-limit:], "historyPath": str(path)}}
+    return {"success": True, "data": {"taskRef": md.get("taskRef"), "name": workspace_name_from_args({}, str(md.get("taskRef") or task_path.name), md.get("name")), "prompts": prompts[-limit:], "events": events[-limit:], "historyPath": str(path)}}
 
 
 def result_workspace(args: dict[str, Any]) -> dict[str, Any]:
@@ -1085,7 +1098,7 @@ def result_workspace(args: dict[str, Any]) -> dict[str, Any]:
             result = json.loads(result_file.read_text(encoding="utf8"))
         except Exception as exc:
             result = {"error": str(exc), "path": str(result_file)}
-    return {"success": True, "data": {"taskRef": md.get("taskRef"), "status": md.get("status"), "result": result, "resultPath": str(result_file)}}
+    return {"success": True, "data": {"taskRef": md.get("taskRef"), "name": workspace_name_from_args({}, str(md.get("taskRef") or task_path.name), md.get("name")), "status": md.get("status"), "result": result, "resultPath": str(result_file)}}
 
 
 def stop_workspace(args: dict[str, Any]) -> dict[str, Any]:

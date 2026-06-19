@@ -199,7 +199,7 @@ function buttons(node) { return flatten(node, []).filter((item) => item && item.
 function detailsNodes(node) { return flatten(node, []).filter((item) => item && item.type === 'details'); }
 const fixtureData = {
   items: [{
-    taskRef: 't1', state: 'waiting', sessionState: 'active', taskState: 'waiting', workspacePath: '/tmp/ws/t1', stateReason: 'waiting for input', degraded: true,
+    taskRef: 't1', name: 'Short sync', state: 'waiting', sessionState: 'active', taskState: 'waiting', workspacePath: '/tmp/ws/t1', stateReason: 'waiting for input', degraded: true,
     diagnostics: [{ message: 'Herdr pane unavailable' }], herdrPaneId: 'pane-1', transport: 'herdr', transportStatus: 'live', harness: { id: 'opencode', label: 'OpenCode' },
     actions: {
       inspect: { available: true },
@@ -263,7 +263,7 @@ const sandbox = {
   const renderedText = textOf(tree);
   if (!renderedText.includes('Herdr communication')) throw new Error(`Herdr summary should render ${renderedText}`);
   if (renderedText.includes('runtime tool=pi-bridge') || renderedText.includes('Bridge client command override') || renderedText.includes('custom-bridge') || renderedText.includes('override:') || renderedText.includes('requires active tmux')) throw new Error(`stale canonical dashboard copy should not render ${renderedText}`);
-  for (const expected of ['abort (unavailable)', 'semantic abort unsupported', 'send', 'follow-up', 'steer (unavailable)', 'steer unavailable', 'OpenCode', 'transport: herdr / live', 'Herdr target: pane-1', 'Workspace root', 'Project roots', 'Advanced settings', 'Legacy compatibility', 'Sanitized JSON payload preview']) {
+  for (const expected of ['Short sync', 'Task ID: t1', 'abort (unavailable)', 'semantic abort unsupported', 'send', 'follow-up', 'steer (unavailable)', 'steer unavailable', 'OpenCode', 'transport: herdr / live', 'Herdr target: pane-1', 'Workspace root', 'Project roots', 'Advanced settings', 'Legacy compatibility', 'Sanitized JSON payload preview']) {
     if (!renderedText.includes(expected)) throw new Error(`missing rendered text: ${expected}\n${renderedText}`);
   }
   const sectionDetails = detailsNodes(tree);
@@ -319,7 +319,7 @@ const sandbox = {
 
     handlers = {tool["name"]: tool["handler"] for tool in ctx.tools}
     create_props = module.schemas.PI_WORKSPACE_CREATE["parameters"]["properties"]
-    assert set(create_props) == {"project_key", "prompt", "harness"}, create_props
+    assert set(create_props) == {"project_key", "name", "prompt", "harness"}, create_props
     assert module.schemas.PI_WORKSPACE_CREATE["parameters"].get("required", []) == ["project_key"], module.schemas.PI_WORKSPACE_CREATE
     for schema_name in ("PI_WORKSPACE_STATE", "PI_WORKSPACE_HISTORY", "PI_WORKSPACE_CLEAN", "PI_WORKSPACE_DASHBOARD_DETAIL", "PI_WORKSPACE_DASHBOARD_CAPABILITIES"):
         required = getattr(module.schemas, schema_name)["parameters"].get("required", [])
@@ -906,6 +906,7 @@ const sandbox = {
                 handlers["pi_workspace_create"](
                     {
                         "taskRef": "t_native001",
+                        "name": "Short sync",
                         "repos": [str(repo)],
                         "workspaceRoot": str(workspace_root),
                         "prompt": "do it",
@@ -921,12 +922,16 @@ const sandbox = {
             assert metadata.exists(), created
             md = json.loads(metadata.read_text())
             assert md["kind"] == "pepito-workspace"
+            assert md["name"] == "Short sync", md
             assert md["tmux"]["enabled"] is False, created
             assert md["tmux"]["prompts"][-1]["deliveryMethod"] == "inline" and md["tmux"]["prompts"][-1]["deliveryState"] == "none", md
             assert "promptArtifact" not in md["tmux"]["prompts"][-1], md
             assert not (workspace_root / "t_native001" / ".pepito" / "prompts").exists(), created
             assert (workspace_root / "t_native001" / ".pepito" / "history.jsonl").exists(), created
             assert md["artifacts"]["result"].endswith(".pepito/result.json"), md
+
+            listed = json.loads(handlers["pi_workspace_list"]({"workspaceRoot": str(workspace_root)}))
+            assert any(item["name"] == "Short sync" for item in listed["data"]["entries"]), listed
 
             replay = json.loads(
                 handlers["pi_workspace_create"](
@@ -938,6 +943,7 @@ const sandbox = {
 
             state = json.loads(handlers["pi_workspace_state"]({"taskRef": "t_native001", "workspaceRoot": str(workspace_root)}))
             assert state["success"] is True, state
+            assert state["data"]["metadata"]["name"] == "Short sync", state
             assert state["data"]["repos"][0]["worktreeExists"] is True, state
             assert state["data"]["snapshot"]["taskState"] in {"unknown", "waiting"}, state
             legacy_state_alias = json.loads(handlers["pi_workspace_state"]({"task_id": "t_native001", "workspaceRoot": str(workspace_root)}))
@@ -977,6 +983,8 @@ const sandbox = {
 
             dashboard = json.loads(handlers["pi_workspace_dashboard_list"]({"workspaceRoot": str(workspace_root), "cwd": str(project)}))
             assert dashboard["success"] is True, dashboard
+            named_item = next(item for item in dashboard["data"]["items"] if item["taskRef"] == "t_native001")
+            assert named_item["name"] == "Short sync", named_item
             assert any(item["taskRef"] == "t_native001" for item in dashboard["data"]["items"]), dashboard
             assert dashboard["data"]["config"]["workspaceRoot"] == str(workspace_root.resolve()), dashboard
             assert dashboard["data"]["config"]["projectRoots"] == [str(tmp.resolve())], dashboard
@@ -993,6 +1001,11 @@ const sandbox = {
                 {"dashboard": {"showInactive": False, "maxItems": 1}},
             )
             assert [item["taskRef"] for item in filtered_collection["items"]] == ["active-one"], filtered_collection
+            legacy_collection = module.dashboard_model.dashboard_collection(
+                [{"taskRef": "legacy-one", "workspaceState": "ready", "sessionState": "inactive", "taskState": "unknown", "metadata": {}, "diagnostics": []}],
+                {"dashboard": {"showInactive": True, "maxItems": 1}},
+            )
+            assert legacy_collection["items"][0]["name"] == "legacy-one", legacy_collection
             detail_config = json.loads(handlers["pi_workspace_dashboard_detail"]({"taskRef": "t_native001", "workspaceRoot": str(workspace_root), "cwd": str(project)}))
             assert detail_config["success"] is True, detail_config
             assert detail_config["data"]["config"]["workspaceRoot"] == str(workspace_root.resolve()), detail_config

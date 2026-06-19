@@ -19,6 +19,8 @@ CWD = {"type": "string", "description": "Caller cwd/launch context for resolving
 
 PROMPT = {"type": "string", "description": "Instruction or prompt to send to the workspace harness. Built-in Pi receives the initial prompt via launch argv so the visible TUI opens normally; optional protocol transports remain configurable."}
 
+NAME = {"type": "string", "description": "Optional short human-readable label for the workspace. Use this for a concise task name in lists and dashboard views; prompt remains the full description."}
+
 CREATE_HARNESS = {
     "oneOf": [{"type": "string"}, {"type": "object"}],
     "description": "Optional harness selector. Built-ins include pi, claude-code, opencode, and codex. Objects may include id, label, command/argv, env, protocol/communication, and initialPromptMode.",
@@ -71,13 +73,14 @@ COMMON_CONFIG_PROPS = {
 
 COMMON_CREATE_PROPS = {
     "project_key": PROJECT_KEY,
+    "name": NAME,
     "prompt": PROMPT,
     "harness": CREATE_HARNESS,
 }
 
 PI_WORKSPACE_CREATE = {
     "name": "pi_workspace_create",
-    "description": "Create or reuse a coding workspace from a required project_key plus optional prompt and harness. Hermes discovers repos from config and generates the sequential task id internally with the configured middle token, so callers do not supply task, repo, cwd, or prompt-file inputs.",
+    "description": "Create or reuse a coding workspace from a required project_key plus optional name, prompt, and harness. Hermes discovers repos from config and generates the sequential task id internally, so callers do not supply task, repo, cwd, or prompt-file inputs.",
     "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS, "required": ["project_key"]},
 }
 
