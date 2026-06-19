@@ -21,9 +21,10 @@ def dashboard_item(snapshot: dict[str, Any], config: dict[str, Any] | None = Non
         "sessionState": snapshot.get("sessionState"),
         "taskState": snapshot.get("taskState"),
         "stateReason": snapshot.get("stateReason"),
+        "lastMessage": snapshot.get("lastMessage") or "No recent event recorded",
         "workspacePath": snapshot.get("taskWorkspacePath"),
         "branch": _first_repo(metadata).get("branch"),
-        "active": state in {"active", "running", "thinking", "waiting"},
+        "active": state in {"running", "thinking", "waiting", "active"},
         "degraded": bool(snapshot.get("degraded")),
         "refreshedAt": snapshot.get("refreshedAt"),
         "diagnostics": snapshot.get("diagnostics", []),
@@ -34,6 +35,8 @@ def dashboard_item(snapshot: dict[str, Any], config: dict[str, Any] | None = Non
         "herdrPaneId": herdr.get("paneId"),
         "herdrSendTarget": herdr.get("sendTarget") or herdr.get("agentName") or herdr.get("paneId"),
         "herdrWorkspaceId": herdr.get("workspaceId"),
+        "primarySendAction": capabilities.get("primarySendAction"),
+        "visibleActions": capabilities.get("visibleActions", []),
         "actions": capabilities["actions"],
     }
 
@@ -51,16 +54,20 @@ def dashboard_detail(snapshot: dict[str, Any], config: dict[str, Any] | None = N
 def dashboard_state(snapshot: dict[str, Any]) -> str:
     if snapshot.get("workspaceState") == "failed" or snapshot.get("sessionState") == "error":
         return "error"
-    task_state = snapshot.get("taskState")
+    task_state = str(snapshot.get("taskState") or "").strip().lower()
     if task_state in {"running", "thinking", "waiting"}:
-        return str(task_state)
+        return task_state
     if task_state in {"failed", "blocked", "aborted"}:
         return "error"
-    if snapshot.get("sessionState") == "active":
-        return "active"
-    if snapshot.get("sessionState") in {"inactive", "stale", "stopped"}:
+    if task_state == "completed":
         return "inactive"
-    return "unknown"
+    if snapshot.get("sessionState") == "stopped":
+        return "stopped"
+    if snapshot.get("sessionState") == "active":
+        return "running"
+    if snapshot.get("sessionState") in {"inactive", "stale"}:
+        return "inactive"
+    return "inactive"
 
 
 def dashboard_collection(snapshots: list[dict[str, Any]], config: dict[str, Any] | None = None) -> dict[str, Any]:

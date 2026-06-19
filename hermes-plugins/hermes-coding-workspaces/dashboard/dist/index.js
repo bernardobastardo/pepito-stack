@@ -53,6 +53,7 @@
     if (state === "running" || state === "thinking" || state === "active") return "bg-emerald-500/10 text-emerald-300 border-emerald-500/30";
     if (state === "waiting") return "bg-amber-500/10 text-amber-300 border-amber-500/30";
     if (state === "error") return "bg-red-500/10 text-red-300 border-red-500/30";
+    if (state === "stopped") return "bg-slate-500/10 text-slate-300 border-slate-500/30";
     return "bg-muted text-muted-foreground border-border";
   }
 
@@ -94,17 +95,13 @@
     const item = props.item;
     const taskRef = item.taskRef;
     const prompt = props.prompt || "";
-    const promptActions = { send: true, "follow-up": true, steer: true };
-    const preferred = ["inspect", "refresh", "send", "follow-up", "steer", "abort", "open", "attach", "stop", "clean"];
-    const actions = Object.keys(item.actions || {}).sort(function (a, b) {
-      const ai = preferred.indexOf(a);
-      const bi = preferred.indexOf(b);
-      return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi) || a.localeCompare(b);
-    });
-    const textActions = actions.filter(function (action) { return promptActions[action]; });
-    const buttonActions = actions.filter(function (action) { return !promptActions[action]; });
+    const visibleActions = Array.isArray(item.visibleActions) ? item.visibleActions : [];
+    const primarySendAction = item.primarySendAction || "send";
+    const secondaryActions = visibleActions.filter(function (action) { return action !== "send"; });
+    const sendInfo = primarySendAction ? actionAvailable(item, primarySendAction) : { available: false, reason: "send action not advertised" };
+    const sendAvailable = primarySendAction && sendInfo.available !== false;
     function label(action, info) {
-      const base = action === "inspect" ? "detail" : action;
+      const base = action === "send" ? "Send" : action === "inspect" ? "Detail" : action.charAt(0).toUpperCase() + action.slice(1);
       if (info.available === false) return base + " (unavailable)";
       if (info.degraded) return base + " (degraded)";
       return base;
@@ -112,8 +109,23 @@
     function reason(info) {
       return info.available === false ? (info.reason || "unavailable") : info.degraded ? "Degraded action" : "";
     }
-    return h("div", { className: "mt-3 space-y-2" },
-      h("div", { className: "flex flex-wrap gap-2" }, buttonActions.map(function (action) {
+    return sendAvailable || secondaryActions.length ? h("div", { className: "mt-2 space-y-2" },
+      sendAvailable ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-center" },
+        h("input", {
+          className: "min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm",
+          placeholder: "Prompt for send",
+          value: prompt,
+          onChange: function (event) { props.onPrompt(taskRef, event.target.value); }
+        }),
+        h(Button, {
+          type: "button",
+          variant: "outline",
+          disabled: props.busy || !prompt.trim(),
+          title: reason(sendInfo),
+          onClick: function () { props.onAction(taskRef, primarySendAction, { prompt: prompt }); }
+        }, label("send", sendInfo))
+      ) : null,
+      secondaryActions.length ? h("div", { className: "flex flex-wrap gap-2" }, secondaryActions.map(function (action) {
         const advertised = actionAvailable(item, action);
         const available = advertised.available !== false;
         const needsConfirm = action === "clean";
@@ -125,32 +137,8 @@
           title: reason(advertised),
           onClick: function () { props.onAction(taskRef, action, needsConfirm ? { confirm: true } : {}); }
         }, label(action, advertised));
-      })),
-      textActions.length ? h("div", { className: "flex flex-col gap-2 md:flex-row" },
-        h("input", {
-          className: "min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm",
-          placeholder: "Prompt for send/follow-up/steer",
-          value: prompt,
-          onChange: function (event) { props.onPrompt(taskRef, event.target.value); }
-        }),
-        h("div", { className: "flex flex-wrap gap-2" }, textActions.map(function (action) {
-          const advertised = actionAvailable(item, action);
-          const available = advertised.available !== false;
-          return h(Button, {
-            key: action,
-            type: "button",
-            variant: "outline",
-            disabled: props.busy || !available || !prompt.trim(),
-            title: reason(advertised),
-            onClick: function () { props.onAction(taskRef, action, { prompt: prompt }); }
-          }, label(action, advertised));
-        }))
-      ) : null,
-      h("div", { className: "flex flex-wrap gap-2 text-xs text-muted-foreground" }, actions.map(function (action) {
-        const info = item.actions[action] || {};
-        return h("span", { key: action }, action + ": " + (info.available === false ? (info.reason || "unavailable") : (info.degraded ? "degraded" : "available")));
-      }))
-    );
+      })) : null
+    ) : null;
   }
 
   function WorkspaceList(props) {
@@ -160,35 +148,27 @@
       return h(Badge, { key: key, variant: "outline", className: "border-border" }, key + ": " + counts[key]);
     });
     return h(Card, null,
-      h(CardHeader, { className: "flex flex-row items-center justify-between gap-3" },
+      h(CardHeader, { className: "flex flex-row items-center justify-between gap-3 py-4" },
         h(CardTitle, null, "Workspaces"),
         h("div", { className: "flex flex-wrap gap-2" }, countRows)
       ),
-      h(CardContent, { className: "space-y-3" },
+      h(CardContent, { className: "space-y-2" },
         items.length === 0
           ? h("p", { className: "text-sm text-muted-foreground" }, "No Hermes coding workspaces found for the current configuration.")
           : items.map(function (item) {
-              const diagnostics = Array.isArray(item.diagnostics) ? item.diagnostics : [];
-              return h("div", { key: item.taskRef || item.workspacePath, className: "rounded-lg border border-border p-3" },
-                h("div", { className: "flex flex-wrap items-center justify-between gap-2" },
-                  h("div", null,
-                    h("div", { className: "font-medium" }, item.taskRef || "unknown task"),
-                    h("div", { className: "break-all text-xs text-muted-foreground" }, item.workspacePath || "")
+              return h("div", { key: item.taskRef || item.workspacePath, className: "rounded-lg border border-border p-2.5 space-y-2" },
+                h("div", { className: "flex items-start justify-between gap-2" },
+                  h("div", { className: "min-w-0 flex-1" },
+                    h("div", { className: "flex flex-wrap items-center gap-2" },
+                      h("div", { className: "font-medium leading-tight" }, item.taskRef || "unknown task"),
+                      item.projectKey ? h("span", { className: "text-xs text-muted-foreground" }, item.projectKey) : null
+                    ),
+                    item.workspacePath ? h("div", { className: "break-all text-xs text-muted-foreground" }, item.workspacePath) : null
                   ),
-                  h(Badge, { variant: "outline", className: statusClass(item.state) }, item.state || "unknown")
+                  h(Badge, { variant: "outline", className: statusClass(item.state) }, item.state || "inactive")
                 ),
-                h("div", { className: "mt-2 grid gap-2 text-xs text-muted-foreground md:grid-cols-3" },
-                  h("span", null, "session: " + (item.sessionState || "unknown")),
-                  h("span", null, "task: " + (item.taskState || "unknown")),
-                  h("span", null, "harness: " + ((item.harness && (item.harness.label || item.harness.id)) || "unknown")),
-                  h("span", null, "transport: " + (item.transport || "herdr") + " / " + (item.transportStatus || "unknown")),
-                  h("span", null, "Herdr target: " + (item.herdrSendTarget || item.herdrPaneId || "not recorded")),
-                  h("span", null, item.degraded ? "degraded" : "normal")
-                ),
-                item.stateReason ? h("p", { className: "mt-2 text-xs text-muted-foreground" }, item.stateReason) : null,
-                diagnostics.length ? h("ul", { className: "mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground" }, diagnostics.slice(0, 3).map(function (diag, idx) {
-                  return h("li", { key: idx }, diag.message || String(diag));
-                })) : null,
+                h("div", { className: "text-xs text-muted-foreground" }, h("span", { className: "font-medium text-foreground/80" }, "Last: "), item.lastMessage || "No recent event recorded."),
+                item.stateReason ? h("div", { className: "text-xs text-muted-foreground" }, item.stateReason) : null,
                 h(WorkspaceActions, { item: item, prompt: props.prompts[item.taskRef] || "", onPrompt: props.onPrompt, onAction: props.onAction, busy: props.busy })
               );
             })

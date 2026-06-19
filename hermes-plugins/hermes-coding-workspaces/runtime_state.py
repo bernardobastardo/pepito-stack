@@ -34,6 +34,7 @@ class WorkspaceRuntimeSnapshot:
     prompts: list[dict[str, Any]] = field(default_factory=list)
     history: list[dict[str, Any]] = field(default_factory=list)
     result: dict[str, Any] | None = None
+    lastMessage: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -53,6 +54,7 @@ class WorkspaceRuntimeSnapshot:
             "prompts": self.prompts,
             "history": self.history,
             "result": self.result,
+            "lastMessage": self.lastMessage,
         }
 
 
@@ -69,6 +71,7 @@ def build_snapshot(task_workspace: Path, metadata: dict[str, Any], config: Works
     workspace_state = workspace_state_from_metadata(task_workspace, metadata)
     session_state = session_state_from_evidence(metadata, tmux, bridge, herdr)
     task_state, reason = task_state_from_evidence(metadata, session_state, bridge, prompts, result, herdr)
+    last_message = summarize_last_message(history, result, herdr, prompts)
 
     for source in (herdr, tmux, bridge):
         for diagnostic in source.get("diagnostics", []) or []:
@@ -94,6 +97,7 @@ def build_snapshot(task_workspace: Path, metadata: dict[str, Any], config: Works
         prompts=prompts,
         history=history,
         result=result,
+        lastMessage=last_message,
     )
 
 
@@ -194,6 +198,100 @@ def task_state_from_evidence(
     if metadata.get("status") == "failed":
         return "failed", "workspace metadata is failed"
     return "unknown", "insufficient runtime evidence"
+
+
+def summarize_last_message(
+    history: list[dict[str, Any]],
+    result: dict[str, Any] | None,
+    herdr: dict[str, Any],
+    prompts: list[dict[str, Any]],
+) -> str:
+    summary = summarize_result(result)
+    if summary:
+        return summary
+    for event in reversed(history):
+        summary = summarize_history_event(event)
+        if summary:
+            return summary
+    latest_prompt = prompts[-1] if prompts else None
+    if isinstance(latest_prompt, dict):
+        kind = str(latest_prompt.get("kind") or "prompt")
+        text = first_text(latest_prompt, "promptText", "message", "text", "summary")
+        if text:
+            return f"{kind}: {compact_text(text)}"
+    if herdr.get("status") in {"live", "verified"}:
+        harness = herdr.get("harness") if isinstance(herdr.get("harness"), dict) else {}
+        label = harness.get("label") or harness.get("id") or "selected harness"
+        return f"Herdr live · {label}"
+    if herdr.get("status") == "stopped":
+        return "Herdr stopped"
+    return "No recent event recorded"
+
+
+def summarize_history_event(event: dict[str, Any]) -> str | None:
+    if not isinstance(event, dict):
+        return None
+    event_type = str(event.get("type") or "").strip().lower()
+    if event_type == "control":
+        action = str(event.get("action") or "control").strip() or "control"
+        prompt = event.get("prompt") if isinstance(event.get("prompt"), dict) else {}
+        prompt_text = first_text(prompt, "promptText", "message", "text", "summary")
+        transport = event.get("transport") if isinstance(event.get("transport"), dict) else {}
+        transport_status = first_text(transport, "status")
+        reason = first_text(event, "reason", "message")
+        if prompt_text:
+            return f"{action}: {compact_text(prompt_text)}"
+        if transport_status:
+            return f"{action}: {compact_text(transport_status)}"
+        if reason:
+            return f"{action}: {compact_text(reason)}"
+        return action
+    if event_type == "prompt":
+        prompt = event.get("prompt") if isinstance(event.get("prompt"), dict) else event
+        kind = str(event.get("kind") or (prompt.get("kind") if isinstance(prompt, dict) else None) or "prompt").strip() or "prompt"
+        text = first_text(prompt, "promptText", "message", "text", "summary")
+        if text:
+            return f"{kind}: {compact_text(text)}"
+        return kind
+    text = first_text(event, "summary", "message", "text", "reason")
+    if text:
+        label = event_type or "event"
+        return f"{label}: {compact_text(text)}" if event_type else compact_text(text)
+    return None
+
+
+def summarize_result(result: dict[str, Any] | None) -> str | None:
+    if not isinstance(result, dict):
+        return None
+    status = str(result.get("status") or result.get("result") or "").strip().lower()
+    text = first_text(result, "summary", "message", "error", "reason")
+    if text and status:
+        return f"result {status}: {compact_text(text)}"
+    if text:
+        return compact_text(text)
+    if status:
+        return f"result: {status}"
+    return None
+
+
+def first_text(source: dict[str, Any] | None, *keys: str) -> str | None:
+    if not isinstance(source, dict):
+        return None
+    for key in keys:
+        value = source.get(key)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text:
+            return text
+    return None
+
+
+def compact_text(text: str, limit: int = 120) -> str:
+    cleaned = " ".join(str(text).split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: max(0, limit - 1)].rstrip() + "…"
 
 
 def inspect_herdr(metadata: dict[str, Any]) -> dict[str, Any]:

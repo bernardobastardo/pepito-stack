@@ -134,18 +134,23 @@ def capabilities_for_snapshot(snapshot: dict[str, Any], config: dict[str, Any] |
     if transport == "terminal":
         transport = "herdr"
     send_available = workspace_ready and can_herdr
+    actions = {
+        "inspect": {"available": True, "reason": "metadata record is discoverable"},
+        "refresh": {"available": True, "reason": "snapshot is rebuildable"},
+        "send": {"available": send_available, "transport": transport, "degraded": False if can_herdr else True, "reason": None if can_herdr else "Herdr send target unavailable"},
+        "follow-up": {"available": send_available, "transport": transport, "degraded": False if can_herdr else True, "reason": None if can_herdr else "Herdr send target unavailable"},
+        "steer": {"available": send_available and task_active, "transport": transport, "reason": None if task_active else "steer requires a running/thinking/waiting task"},
+        "abort": {"available": False, "reason": "semantic abort unsupported for generic Herdr harnesses"},
+        "stop": {"available": bool(pane_id or herdr.get("workspaceId")), "reason": "destructive Herdr pane/workspace stop; separate from abort"},
+        "attach": {"available": bool(pane_id), "reason": None if pane_id else "requires recorded Herdr pane"},
+        "open": {"available": True, "reason": "launches or reuses the workspace Herdr harness session"},
+        "clean": {"available": True, "reason": "requires confirm=true"},
+    }
+    primary_send_action = next((action for action in ("send", "follow-up", "steer") if actions[action]["available"]), None)
+    visible_actions = [action for action in ("send", "inspect", "refresh", "open", "stop", "clean") if actions[action]["available"]]
     return {
         "taskRef": metadata.get("taskRef"),
-        "actions": {
-            "inspect": {"available": True, "reason": "metadata record is discoverable"},
-            "refresh": {"available": True, "reason": "snapshot is rebuildable"},
-            "send": {"available": send_available, "transport": transport, "degraded": False if can_herdr else True, "reason": None if can_herdr else "Herdr send target unavailable"},
-            "follow-up": {"available": send_available, "transport": transport, "degraded": False if can_herdr else True, "reason": None if can_herdr else "Herdr send target unavailable"},
-            "steer": {"available": send_available and task_active, "transport": transport, "reason": None if task_active else "steer requires a running/thinking/waiting task"},
-            "abort": {"available": False, "reason": "semantic abort unsupported for generic Herdr harnesses"},
-            "stop": {"available": bool(pane_id or herdr.get("workspaceId")), "reason": "destructive Herdr pane/workspace stop; separate from abort"},
-            "attach": {"available": bool(pane_id), "reason": None if pane_id else "requires recorded Herdr pane"},
-            "open": {"available": True, "reason": "launches or reuses the workspace Herdr harness session"},
-            "clean": {"available": True, "reason": "requires confirm=true"},
-        },
+        "actions": actions,
+        "primarySendAction": primary_send_action,
+        "visibleActions": visible_actions,
     }

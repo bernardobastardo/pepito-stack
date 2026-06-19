@@ -199,17 +199,18 @@ function buttons(node) { return flatten(node, []).filter((item) => item && item.
 function detailsNodes(node) { return flatten(node, []).filter((item) => item && item.type === 'details'); }
 const fixtureData = {
   items: [{
-    taskRef: 't1', state: 'waiting', sessionState: 'active', taskState: 'waiting', workspacePath: '/tmp/ws/t1', stateReason: 'waiting for input', degraded: true,
-    diagnostics: [{ message: 'Herdr pane unavailable' }], herdrPaneId: 'pane-1', transport: 'herdr', transportStatus: 'live', harness: { id: 'opencode', label: 'OpenCode' },
+    taskRef: 't1', state: 'waiting', sessionState: 'active', taskState: 'waiting', workspacePath: '/tmp/ws/t1', stateReason: 'waiting for input', lastMessage: 'send: hello prompt', degraded: true,
+    diagnostics: [{ message: 'Herdr pane unavailable' }], herdrPaneId: 'pane-1', transport: 'herdr', transportStatus: 'live', harness: { id: 'opencode', label: 'OpenCode' }, primarySendAction: 'send', visibleActions: ['send', 'inspect', 'refresh', 'open', 'stop', 'clean'],
     actions: {
       inspect: { available: true },
       refresh: { available: true },
       open: { available: true },
-      abort: { available: false, reason: 'semantic abort unsupported' },
-      attach: { available: true, reason: 'recorded Herdr pane' },
+      stop: { available: true },
       send: { available: true, transport: 'herdr', degraded: false },
       'follow-up': { available: true, transport: 'herdr', degraded: false },
-      steer: { available: false, transport: 'herdr', reason: 'steer unavailable' }
+      steer: { available: false, transport: 'herdr', reason: 'steer unavailable' },
+      attach: { available: true, reason: 'recorded Herdr pane' },
+      abort: { available: false, reason: 'semantic abort unsupported' }
     }
   }],
   counts: { waiting: 1 },
@@ -263,8 +264,11 @@ const sandbox = {
   const renderedText = textOf(tree);
   if (!renderedText.includes('Herdr communication')) throw new Error(`Herdr summary should render ${renderedText}`);
   if (renderedText.includes('runtime tool=pi-bridge') || renderedText.includes('Bridge client command override') || renderedText.includes('custom-bridge') || renderedText.includes('override:') || renderedText.includes('requires active tmux')) throw new Error(`stale canonical dashboard copy should not render ${renderedText}`);
-  for (const expected of ['abort (unavailable)', 'semantic abort unsupported', 'send', 'follow-up', 'steer (unavailable)', 'steer unavailable', 'OpenCode', 'transport: herdr / live', 'Herdr target: pane-1', 'Workspace root', 'Project roots', 'Advanced settings', 'Legacy compatibility', 'Sanitized JSON payload preview']) {
+  for (const expected of ['Last:', 'send: hello prompt', 'waiting for input', 'Send', 'Detail', 'Refresh', 'Open', 'Stop', 'Workspace root', 'Project roots', 'Advanced settings', 'Legacy compatibility', 'Sanitized JSON payload preview']) {
     if (!renderedText.includes(expected)) throw new Error(`missing rendered text: ${expected}\n${renderedText}`);
+  }
+  for (const missing of ['follow-up', 'steer', 'attach', 'abort (unavailable)', 'semantic abort unsupported', 'transport: herdr / live', 'Herdr target: pane-1']) {
+    if (renderedText.includes(missing)) throw new Error(`stale or hidden text should not render: ${missing}\n${renderedText}`);
   }
   const sectionDetails = detailsNodes(tree);
   const workspaceDetails = sectionDetails.find((node) => textOf(node).includes('Workspace'));
@@ -272,7 +276,7 @@ const sandbox = {
   if (Object.prototype.hasOwnProperty.call(workspaceDetails.props, 'open')) throw new Error('workspace config section should be uncontrolled and must not render an open prop');
   if (Object.prototype.hasOwnProperty.call(workspaceDetails.props, 'defaultOpen')) throw new Error('collapsed workspace config section should omit defaultOpen');
   if (!sectionDetails.some((node) => textOf(node).includes('Advanced settings') && node.props.open !== true)) throw new Error('advanced settings wrapper should be collapsible and collapsed by default');
-  const promptInput = flatten(tree, []).find((item) => item && item.type === 'input' && item.props.placeholder === 'Prompt for send/follow-up/steer');
+  const promptInput = flatten(tree, []).find((item) => item && item.type === 'input' && item.props.placeholder === 'Prompt for send');
   if (!promptInput) throw new Error('missing prompt action input');
   const rootsTextarea = flatten(tree, []).find((item) => item && item.type === 'textarea' && item.props.placeholder === '/home/you/projects\\n/home/you/other-projects');
   if (!rootsTextarea || rootsTextarea.props.value !== '/tmp/project' || rootsTextarea.props.rows !== 5) throw new Error(`bad project roots textarea ${JSON.stringify(rootsTextarea)}`);
@@ -280,18 +284,28 @@ const sandbox = {
   const rootsUpdate = stateUpdates.find((update) => update.index === 1 && update.next && update.next.projectRoots === '/tmp/project\\n/tmp/other-project\\n');
   if (!rootsUpdate) throw new Error(`project roots textarea did not preserve multiline draft ${JSON.stringify(stateUpdates)}`);
   const allButtons = buttons(tree);
-  const abortButton = allButtons.find((button) => textOf(button).includes('abort (unavailable)'));
-  if (!abortButton || abortButton.props.disabled !== true || abortButton.props.title !== 'semantic abort unsupported') throw new Error(`bad abort button ${JSON.stringify(abortButton)}`);
-  const followButton = allButtons.find((button) => textOf(button) === 'follow-up');
-  if (!followButton || followButton.props.disabled === true || followButton.props.title !== '') throw new Error(`bad follow-up button ${JSON.stringify(followButton)}`);
-  const openButton = allButtons.find((button) => textOf(button) === 'open');
+  const sendButton = allButtons.find((button) => textOf(button) === 'Send');
+  if (!sendButton || sendButton.props.disabled === true) throw new Error(`bad send button ${JSON.stringify(sendButton)}`);
+  const openButton = allButtons.find((button) => textOf(button) === 'Open');
   if (!openButton || openButton.props.disabled === true) throw new Error(`bad open button ${JSON.stringify(openButton)}`);
-  await openButton.props.onClick();
+  const stopButton = allButtons.find((button) => textOf(button) === 'Stop');
+  if (!stopButton || stopButton.props.disabled === true) throw new Error(`bad stop button ${JSON.stringify(stopButton)}`);
+  const detailButton = allButtons.find((button) => textOf(button) === 'Detail');
+  if (!detailButton || detailButton.props.disabled === true) throw new Error(`bad detail button ${JSON.stringify(detailButton)}`);
+  const refreshButton = allButtons.find((button) => textOf(button) === 'Refresh');
+  if (!refreshButton || refreshButton.props.disabled === true) throw new Error(`bad refresh button ${JSON.stringify(refreshButton)}`);
+  const hiddenFollowUp = allButtons.find((button) => textOf(button) === 'follow-up');
+  if (hiddenFollowUp) throw new Error(`follow-up button should be hidden ${JSON.stringify(hiddenFollowUp)}`);
+  const hiddenSteer = allButtons.find((button) => textOf(button).includes('steer'));
+  if (hiddenSteer) throw new Error(`steer button should be hidden ${JSON.stringify(hiddenSteer)}`);
+  const hiddenAttach = allButtons.find((button) => textOf(button).includes('attach'));
+  if (hiddenAttach) throw new Error(`attach button should be hidden ${JSON.stringify(hiddenAttach)}`);
+  await sendButton.props.onClick();
   await Promise.resolve();
-  const actionCall = fetchCalls.find((call) => call.url === '/api/plugins/hermes-coding-workspaces/actions/t1/open');
-  if (!actionCall) throw new Error(`missing open action call ${JSON.stringify(fetchCalls)}`);
+  const actionCall = fetchCalls.find((call) => call.url === '/api/plugins/hermes-coding-workspaces/actions/t1/send');
+  if (!actionCall) throw new Error(`missing send action call ${JSON.stringify(fetchCalls)}`);
   const body = JSON.parse(actionCall.options.body);
-  if (body.scope !== 'project' || body.cwd !== '/tmp/project') throw new Error(`missing scope/cwd in action body ${JSON.stringify(body)}`);
+  if (body.prompt !== 'hello prompt' || body.scope !== 'project' || body.cwd !== '/tmp/project') throw new Error(`missing payload in action body ${JSON.stringify(body)}`);
   const saveButton = allButtons.find((button) => textOf(button) === 'Save');
   if (!saveButton || saveButton.props.disabled === true) throw new Error(`bad save button ${JSON.stringify(saveButton)}`);
   await saveButton.props.onClick();
@@ -1146,6 +1160,34 @@ const sandbox = {
 
             running_snapshot, running_item = matrix_snapshot("running", {}, bridge_state={"status": "live", "taskState": "running"})
             assert running_snapshot["taskState"] == "running" and running_item["state"] == "running", running_item
+            herdr_live_snapshot, herdr_live_item = matrix_snapshot("herdr-live", {"herdr": {"available": True, "paneId": "pane-1", "workspaceId": "workspace-1", "harness": {"id": "opencode", "label": "OpenCode"}}})
+            assert herdr_live_snapshot["taskState"] == "running" and herdr_live_item["state"] == "running", herdr_live_item
+            assert herdr_live_item["lastMessage"] == "Herdr live · OpenCode", herdr_live_item
+            assert herdr_live_item["primarySendAction"] == "send" and herdr_live_item["visibleActions"] == ["send", "inspect", "refresh", "open", "stop", "clean"], herdr_live_item
+            assert "attach" not in herdr_live_item["visibleActions"] and "follow-up" not in herdr_live_item["visibleActions"] and "steer" not in herdr_live_item["visibleActions"], herdr_live_item
+            history_task_path = matrix_root / "history-case"
+            history_task_path.mkdir()
+            (history_task_path / ".pepito").mkdir()
+            (history_task_path / ".pepito" / "history.jsonl").write_text(json.dumps({"timestamp": "2026-06-19T00:00:00Z", "type": "control", "action": "send", "prompt": {"kind": "send", "promptText": "  Trim  this   "}}) + "\n", encoding="utf8")
+            history_snapshot = module.runtime_state.build_snapshot(
+                history_task_path,
+                {"taskRef": "history-case", "status": "ready", "workspaceRoot": str(matrix_root), "taskWorkspacePath": str(history_task_path), "repos": [], "tmux": {"enabled": False, "prompts": []}, "herdr": {"available": True, "paneId": "pane-2", "workspaceId": "workspace-2", "harness": {"id": "opencode", "label": "OpenCode"}}},
+                module.config.resolve_config({"workspaceRoot": str(matrix_root), "bridge": {"enabled": False}}),
+            ).to_dict()
+            history_item = module.dashboard_model.dashboard_item(history_snapshot)
+            assert history_item["lastMessage"] == "send: Trim this", history_item
+            mixed_task_path = matrix_root / "mixed-case"
+            mixed_task_path.mkdir()
+            (mixed_task_path / ".pepito").mkdir()
+            (mixed_task_path / ".pepito" / "history.jsonl").write_text(json.dumps({"timestamp": "2026-06-19T00:00:00Z", "type": "control", "action": "send", "prompt": {"kind": "send", "promptText": "older prompt"}}) + "\n", encoding="utf8")
+            (mixed_task_path / ".pepito" / "result.json").write_text(json.dumps({"status": "completed", "summary": "final result"}), encoding="utf8")
+            mixed_snapshot = module.runtime_state.build_snapshot(
+                mixed_task_path,
+                {"taskRef": "mixed-case", "status": "ready", "workspaceRoot": str(matrix_root), "taskWorkspacePath": str(mixed_task_path), "repos": [], "tmux": {"enabled": False, "prompts": []}, "herdr": {"available": True, "paneId": "pane-3", "workspaceId": "workspace-3", "harness": {"id": "opencode", "label": "OpenCode"}}},
+                module.config.resolve_config({"workspaceRoot": str(matrix_root), "bridge": {"enabled": False}}),
+            ).to_dict()
+            mixed_item = module.dashboard_model.dashboard_item(mixed_snapshot)
+            assert mixed_item["lastMessage"] == "result completed: final result", mixed_item
             thinking_snapshot, thinking_item = matrix_snapshot("thinking", {}, bridge_state={"status": "live", "isIdle": False})
             assert thinking_snapshot["taskState"] == "thinking" and thinking_item["state"] == "thinking", thinking_item
             waiting_snapshot, waiting_item = matrix_snapshot("waiting", {}, bridge_state={"status": "live", "taskState": "waiting"})
@@ -1165,8 +1207,9 @@ const sandbox = {
             assert failed_snapshot["taskState"] == "failed" and failed_item["state"] == "error", failed_item
             unknown_snapshot, unknown_item = matrix_snapshot("unknown", {})
             assert unknown_snapshot["taskState"] == "unknown" and unknown_item["state"] == "inactive", unknown_item
-            completed_snapshot, completed_item = matrix_snapshot("completed", {}, bridge_state={"status": "live"}, result={"status": "completed"})
-            assert completed_snapshot["taskState"] == "completed" and completed_item["state"] == "active", completed_item
+            completed_snapshot, completed_item = matrix_snapshot("completed", {}, bridge_state={"status": "live"}, result={"status": "completed", "summary": "done"})
+            assert completed_snapshot["taskState"] == "completed" and completed_item["state"] == "inactive", completed_item
+            assert completed_item["lastMessage"] == "result completed: done", completed_item
             blocked_snapshot, blocked_item = matrix_snapshot("blocked", {}, result={"status": "blocked"})
             assert blocked_snapshot["taskState"] == "blocked" and blocked_item["state"] == "error", blocked_item
             aborted_snapshot, aborted_item = matrix_snapshot("aborted", {}, result={"status": "aborted"})
