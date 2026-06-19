@@ -30,6 +30,8 @@ def _field_from_error(message: str) -> str:
         return "scope"
     if message.startswith("cwd "):
         return "cwd"
+    if message.startswith("taskIdMiddleToken "):
+        return "taskIdMiddleToken"
     return "config"
 
 
@@ -57,6 +59,7 @@ _EXPECTED_CONFIG_ERROR_PREFIXES = (
     "herdr.split must be",
     "commandTimeoutMs must be positive",
     "maxDiscoveryDepth must be non-negative",
+    "taskIdMiddleToken must be",
     "workspaceRoot is required",
     "project_roots/projectRoots must contain",
     "invalid project root",

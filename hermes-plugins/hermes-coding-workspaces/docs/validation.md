@@ -80,12 +80,12 @@ herdr workspace close w8
 Use the generic workspace creation tool for live validation when live workspaces are acceptable:
 
 1. `coding_workspace_create(project_key="gru", prompt="...", harness="opencode")`
-2. `coding_workspace_state(taskRef="GRU-L-0001", workspaceRoot=...)`
+2. `coding_workspace_state(taskRef="GRU-L-0001", workspaceRoot=...)`  # default middle token is L
 3. `coding_workspace_list(workspaceRoot=...)`
 4. `coding_workspace_follow_up(taskRef="GRU-L-0001", prompt=...)`
 5. `coding_workspace_history(taskRef="GRU-L-0001", workspaceRoot=...)`
 
-The previous `pi_workspace_*` names remain valid compatibility aliases for the same handlers.
+The previous `pi_workspace_*` names remain valid compatibility aliases for the same handlers. Set `taskIdMiddleToken` in plugin settings to change the middle token in generated task refs; the default remains `L`.
 
 Expected generic state:
 
@@ -106,7 +106,7 @@ prompt deliveryMethod: herdr
 The plugin creates and manages:
 
 - workspace directory under the configured `workspaceRoot`;
-- git branch named with generated/prefixed `taskRef` (`<PROJECTKEY>-L-0001` and upward);
+- git branch named with generated/prefixed `taskRef` (`<PROJECTKEY>-<token>-0001` and upward; default middle token is `L`);
 - git worktree under `<workspaceRoot>/<taskRef>/<repo_id>`;
 - `.pepito-workspace.yaml` metadata;
 - inline prompt records in metadata/history;

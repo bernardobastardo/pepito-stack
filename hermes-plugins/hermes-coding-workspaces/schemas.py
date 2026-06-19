@@ -2,7 +2,12 @@
 
 TASK_ID = {
     "type": "string",
-    "description": "Workspace task id. New create calls generate a sequential PROJECTKEY-L-0001-style id internally when one is not provided by legacy direct callers.",
+    "description": "Workspace task id. New create calls generate a sequential PROJECTKEY-<token>-0001-style id internally when one is not provided by legacy direct callers; the default token is L.",
+}
+
+TASK_ID_MIDDLE_TOKEN = {
+    "type": "string",
+    "description": "Middle token inserted between the project key and sequence number when Hermes generates task ids. Default: L.",
 }
 
 PROJECT_KEY = {
@@ -31,6 +36,7 @@ COMMON_CONFIG_PROPS = {
     "tmuxEnabled": {"type": "boolean", "description": "Compatibility visible-runtime enablement. Herdr is the only communication/runtime intermediary; set false with launchHarnessDefault=false to create without launch."},
     "runtimeSelection": {"type": "string", "enum": ["auto", "tmux", "herdr"], "description": "Compatibility runtime selector. Herdr is canonical; tmux no longer acts as a communication fallback."},
     "launchHarnessDefault": {"type": "boolean", "description": "Canonical harness launch default. Default true; set false to create/open the workspace without launching a harness."},
+    "taskIdMiddleToken": TASK_ID_MIDDLE_TOKEN,
     "harness": {
         "oneOf": [{"type": "string"}, {"type": "object"}],
         "description": (
@@ -71,7 +77,7 @@ COMMON_CREATE_PROPS = {
 
 PI_WORKSPACE_CREATE = {
     "name": "pi_workspace_create",
-    "description": "Create or reuse a coding workspace from a required project_key plus optional prompt and harness. Hermes discovers repos from config and generates the sequential task id internally, so callers do not supply task, repo, cwd, or prompt-file inputs.",
+    "description": "Create or reuse a coding workspace from a required project_key plus optional prompt and harness. Hermes discovers repos from config and generates the sequential task id internally with the configured middle token, so callers do not supply task, repo, cwd, or prompt-file inputs.",
     "parameters": {"type": "object", "properties": COMMON_CREATE_PROPS, "required": ["project_key"]},
 }
 

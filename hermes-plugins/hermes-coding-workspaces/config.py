@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -20,6 +21,7 @@ DEFAULT_COMMAND_TIMEOUT_MS = 120000
 DEFAULT_MAX_DISCOVERY_DEPTH = 6
 DEFAULT_BRIDGE_BIN = "pi-bridge"
 DEFAULT_HERDR_BIN = "herdr"
+DEFAULT_TASK_ID_MIDDLE_TOKEN = "L"
 BUILTIN_HARNESSES = {
     "pi": {"label": "Pi", "command": "pi", "protocol": "terminal", "initialPromptMode": "argv"},
     "claude-code": {"label": "Claude Code", "command": "claude"},
@@ -35,6 +37,7 @@ LEGACY_KEY_MAP = {
     "launch_pi": "launchPiDefault",
     "launch_harness": "launchHarnessDefault",
     "harness_id": "harness",
+    "task_id_middle_token": "taskIdMiddleToken",
     "pi_bin": "piBin",
     "piCommand": "piBin",
     "timeout": "legacyTimeoutSeconds",
@@ -161,6 +164,7 @@ class WorkspaceConfig:
     runtimeSelection: str = "auto"
     launchPiDefault: bool = True
     launchHarnessDefault: bool = True
+    taskIdMiddleToken: str = DEFAULT_TASK_ID_MIDDLE_TOKEN
     piBin: str = "pi"
     harness: HarnessConfig = field(default_factory=HarnessConfig)
     harnesses: dict[str, Any] = field(default_factory=dict)
@@ -190,6 +194,8 @@ class WorkspaceConfig:
             raise ValueError("harness id is required")
         if not self.harness.argv:
             raise ValueError(f"harness {self.harness.id} command is required")
+        if not re.fullmatch(r"[A-Z0-9]{1,16}", self.taskIdMiddleToken):
+            raise ValueError("taskIdMiddleToken must be 1-16 alphanumeric characters")
         if self.herdr.split not in {"right", "down"}:
             raise ValueError("herdr.split must be one of: right, down")
 
@@ -204,6 +210,8 @@ class WorkspaceConfig:
             "launch_pi": self.launchHarnessDefault,
             "launch_harness": self.launchHarnessDefault,
             "pi_bin": self.piBin,
+            "task_id_middle_token": self.taskIdMiddleToken,
+            "taskIdMiddleToken": self.taskIdMiddleToken,
             "harness": asdict(self.harness),
             "harnesses": self.harnesses,
             "herdr": asdict(self.herdr),
@@ -272,6 +280,16 @@ def expand_path(value: str | os.PathLike[str] | None, default: str | None = None
     if raw is None:
         raise ValueError("path value is required")
     return Path(os.path.expandvars(os.path.expanduser(raw))).resolve()
+
+
+def normalize_task_id_middle_token(value: Any | None) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return DEFAULT_TASK_ID_MIDDLE_TOKEN
+    token = raw.upper()
+    if not re.fullmatch(r"[A-Z0-9]{1,16}", token):
+        raise ValueError("taskIdMiddleToken must be 1-16 alphanumeric characters")
+    return token
 
 
 def project_settings_path(cwd: Path) -> Path:
@@ -499,6 +517,7 @@ CONFIG_FIELDS = {
     "runtimeSelection",
     "launchPiDefault",
     "launchHarnessDefault",
+    "taskIdMiddleToken",
     "piBin",
     "harness",
     "harnesses",
@@ -542,6 +561,7 @@ def config_editor_metadata() -> dict[str, Any]:
                     {"path": "projectRoots", "label": "Project roots", "control": "textarea", "rows": 5, "placeholder": "/home/you/projects\n/home/you/other-projects", "help": "One root per line. These roots are scanned for pepito.toml repositories."},
                     {"path": "enabled", "label": "Workspaces enabled", "control": "checkbox"},
                     {"path": "reuseExisting", "label": "Reuse existing workspace", "control": "checkbox"},
+                    {"path": "taskIdMiddleToken", "label": "Task ID middle token", "control": "text", "placeholder": "L", "help": "Inserted between the project key and sequence number, e.g. PROJECTKEY-L-0001."},
                     {"path": "launchHarnessDefault", "label": "Launch harness by default", "control": "checkbox", "help": "When enabled, Hermes starts the selected coding harness through Herdr."},
                     {"path": "runtimeSelection", "label": "Runtime broker", "control": "select", "options": [{"value": "herdr", "label": "Herdr"}, {"value": "auto", "label": "Auto compatibility"}, {"value": "tmux", "label": "Legacy tmux compatibility"}], "help": "Herdr is the canonical broker. auto/tmux are accepted only for migration diagnostics and do not provide prompt/control fallback."},
                 ],
@@ -695,6 +715,8 @@ def canonical_persisted_config(args: dict[str, Any] | None = None, *, validate_r
             canonical[key] = [str(root) for root in _path_list(value)]
         elif key in {"commandTimeoutMs", "maxDiscoveryDepth"}:
             canonical[key] = _int(value, DEFAULT_COMMAND_TIMEOUT_MS if key == "commandTimeoutMs" else DEFAULT_MAX_DISCOVERY_DEPTH)
+        elif key == "taskIdMiddleToken":
+            canonical[key] = normalize_task_id_middle_token(value)
         else:
             canonical[key] = value
     return canonical
@@ -839,6 +861,7 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
     )
     if not tmux_enabled and "launchHarnessDefault" not in merged and "launchPiDefault" not in merged and "launchPi" not in merged:
         launch_harness_default = False
+    task_id_middle_token = normalize_task_id_middle_token(merged.get("taskIdMiddleToken"))
     harness_config = resolve_harness_config(merged)
     pi_bin = str(merged.get("piBin") or (harness_config.argv[0] if harness_config.id == "pi" else os.environ.get("PI_BIN") or "pi"))
 
@@ -851,6 +874,7 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
         runtimeSelection=runtime_selection,
         launchPiDefault=launch_harness_default,
         launchHarnessDefault=launch_harness_default,
+        taskIdMiddleToken=task_id_middle_token,
         piBin=pi_bin,
         harness=harness_config,
         harnesses=merged.get("harnesses") if isinstance(merged.get("harnesses"), dict) else {},

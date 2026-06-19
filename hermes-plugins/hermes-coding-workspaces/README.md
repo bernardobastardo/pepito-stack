@@ -8,7 +8,7 @@ Hermes plugin for Herdr-backed coding workspaces. Hermes owns repository discove
 Hermes plugin
   -> accept one required project_key (plus optional prompt/harness)
   -> discover matching git repositories from configured projectRoots
-  -> generate a sequential PROJECTKEY-L-0001-style task id internally
+  -> generate a sequential PROJECTKEY-<token>-0001-style task id internally (default token: L)
   -> create/reuse task branch + git worktree
   -> write .pepito-workspace.yaml metadata and inline prompt history
   -> ask Herdr to create workspace/tab/pane
@@ -55,7 +55,7 @@ Owned by this Hermes plugin:
 - project/repo discovery from configured `project_roots`/`projectRoots` and `pepito.toml`;
 - compatibility explicit repo path handling via `repos`; normal callers do not pass repo/cwd;
 - workspace root resolution from config;
-- task id generation/prefixing as `<PROJECTKEY>-L-0001` and upward;
+- task id generation/prefixing as `<PROJECTKEY>-<token>-0001` and upward; the default middle token is `L`;
 - git branch and worktree creation/reuse;
 - `.pepito-workspace.yaml` metadata plus `.pepito/history.jsonl` and `.pepito/result.json` inspection;
 - selected harness configuration and launch requests;
@@ -77,9 +77,9 @@ Not owned by Pi anymore:
 
 ## Create examples
 
-Normal caller input is intentionally small: `project_key` is required; `prompt` and `harness` are optional. Repos, cwd, workspace root, Herdr details, and defaults come from config.
+Normal caller input is intentionally small: `project_key` is required; `prompt` and `harness` are optional. Repos, cwd, workspace root, Herdr details, and defaults come from config. The middle task-id token comes from `taskIdMiddleToken` in plugin settings, and it defaults to `L`.
 
-Auto-generated task id (`PEPITO-L-0001`):
+Auto-generated task id (`PEPITO-L-0001` by default):
 
 ```json
 {
@@ -87,6 +87,8 @@ Auto-generated task id (`PEPITO-L-0001`):
   "prompt": "Implement the task."
 }
 ```
+
+Set `taskIdMiddleToken` in plugin options to change the middle token, for example `PROJECTKEY-M-0001`.
 
 A custom harness command can still be selected explicitly:
 
@@ -141,7 +143,7 @@ vstack.extensionManager.config["hermes-coding-workspaces"]
 
 Important fields:
 
-- `workspaceRoot`, `projectRoots`, `enabled`, `reuseExisting`, `maxDiscoveryDepth`, `commandTimeoutMs`;
+- `workspaceRoot`, `projectRoots`, `enabled`, `reuseExisting`, `taskIdMiddleToken`, `maxDiscoveryDepth`, `commandTimeoutMs`;
 - `harness`: built-in id (`pi`, `claude-code`, `opencode`, `codex`) or object with `id`, `label`, `command`/`argv`, and optional `env`; global config chooses the default, project `pepito.toml` can override it, and omitted values fall back to Pi;
 - `harnesses`: custom harness map keyed by harness id;
 - `launchHarnessDefault`: default `true`; set `false` to create/open without starting a harness;

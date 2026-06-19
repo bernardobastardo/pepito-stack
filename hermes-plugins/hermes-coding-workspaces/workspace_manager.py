@@ -170,19 +170,22 @@ def next_project_sequence(workspace_root: Path, project_key: str, *, consume: bo
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def generated_task_ref(project_key: str, workspace_root: Path, description: str | None = None, *, consume: bool = True) -> str:
-    """Create a sequential project-scoped task id like KEY-L-0001."""
+def generated_task_ref(project_key: str, workspace_root: Path, middle_token: str | None = None, description: str | None = None, *, consume: bool = True) -> str:
+    """Create a sequential project-scoped task id like KEY-L-0001, with the middle token configurable."""
     del description
     sequence = next_project_sequence(workspace_root, project_key, consume=consume)
-    raw = f"{task_ref_prefix(project_key)}-L-{sequence:04d}"
+    token = str(middle_token or "L").strip().upper() or "L"
+    if token in {".", ".."} or "/" in token or "\\" in token or not re.fullmatch(r"[A-Z0-9]{1,16}", token):
+        raise WorkspaceValidationError("taskIdMiddleToken must be 1-16 alphanumeric characters")
+    raw = f"{task_ref_prefix(project_key)}-{token}-{sequence:04d}"
     return validate_task_ref(raw)
 
 
-def task_ref_from_args(args: dict[str, Any], project_key: str, workspace_root: Path, *, consume: bool = True) -> str:
+def task_ref_from_args(args: dict[str, Any], project_key: str, workspace_root: Path, *, consume: bool = True, middle_token: str | None = None) -> str:
     task_source = args.get("task_id") or args.get("taskRef") or args.get("task")
     if task_source is None or not str(task_source).strip():
         description = args.get("description") or args.get("taskDescription") or args.get("task_description")
-        return generated_task_ref(project_key, workspace_root, str(description) if description else None, consume=consume)
+        return generated_task_ref(project_key, workspace_root, middle_token, str(description) if description else None, consume=consume)
     # Explicit taskRef remains a compatibility escape hatch for direct callers.
     return validate_task_ref(str(task_source))
 
@@ -530,7 +533,7 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
         project_key = repos[0].project_key
 
     workspace_root = settings["workspace_root"]
-    task_ref = task_ref_from_args(args, project_key, workspace_root)
+    task_ref = task_ref_from_args(args, project_key, workspace_root, middle_token=str(settings.get("task_id_middle_token") or settings.get("taskIdMiddleToken") or "L"))
     project_harness = repo_harness_config(repos, settings)
     if project_harness is not None and args.get("harness") is None:
         settings["harness"] = project_harness

@@ -165,3 +165,47 @@
 ### Remaining Tasks
 
 - No additional apply tasks remain for this focused create-contract bugfix.
+
+## Focused Bugfix: Configurable task-id middle token
+
+### Workload / Work-Unit Boundary
+
+- Step: standalone focused `sdd-apply` bugfix for the task-id middle token option.
+- Scope decision: limit changes to the Hermes coding workspaces package, config schema/UI, sequential task-id generation, tests, and directly related docs.
+- Boundary: no `vstack.toml` edits, no contract expansion, and no unrelated runtime changes were performed.
+
+### Completed Tasks
+
+- Added the `taskIdMiddleToken` plugin option with default `L` and exposed it in the backend config schema/UI.
+- Normalized and validated the configured token at config load/save time so persisted settings and generated task ids stay in sync.
+- Updated sequential id generation to use the configured token while keeping per-project counters and the simplified create contract unchanged.
+- Extended verification to cover config validation, config serialization, editor metadata, and generated ids for custom token settings.
+
+### Files Changed
+
+- `hermes-plugins/hermes-coding-workspaces/config.py`
+- `hermes-plugins/hermes-coding-workspaces/config_tools.py`
+- `hermes-plugins/hermes-coding-workspaces/dashboard/plugin_api.py`
+- `hermes-plugins/hermes-coding-workspaces/schemas.py`
+- `hermes-plugins/hermes-coding-workspaces/workspace_manager.py`
+- `hermes-plugins/hermes-coding-workspaces/verify_plugin.py`
+- `hermes-plugins/hermes-coding-workspaces/README.md`
+- `hermes-plugins/hermes-coding-workspaces/docs/validation.md`
+- `openspec/changes/archive/2026-06-18-herdr-coding-workspaces/apply-progress.md`
+
+### Validation Evidence
+
+| Command / Check | Result |
+|---|---|
+| `python -m compileall -q hermes-plugins/hermes-coding-workspaces` | Passed. |
+| `python hermes-plugins/hermes-coding-workspaces/verify_plugin.py` | Passed; final JSON reported `native_workspace_verification: ok`. Expected dashboard API error-probe tracebacks appeared during smoke coverage. |
+| `node scripts/verify-vstack-migration.mjs` | Passed; `vstack migration inventory OK`. |
+| `git status --short` | Passed; showed the expected modified Hermes workspace files and this progress note. |
+
+### Deviations From Design
+
+- None beyond the scoped option addition. The option is intentionally canonical in config and serialized as `taskIdMiddleToken` while the create contract remains unchanged.
+
+### Remaining Tasks
+
+- No additional apply tasks remain for this focused token-option bugfix.

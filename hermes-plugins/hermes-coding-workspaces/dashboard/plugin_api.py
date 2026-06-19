@@ -116,6 +116,7 @@ def _known_config_value_error(exc: ValueError) -> bool:
         "herdr.split must be",
         "commandTimeoutMs must be positive",
         "maxDiscoveryDepth must be non-negative",
+        "taskIdMiddleToken must be",
         "workspaceRoot is required",
         "project_roots/projectRoots must contain",
         "invalid project root",

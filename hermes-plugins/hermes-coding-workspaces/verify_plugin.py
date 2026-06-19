@@ -427,6 +427,21 @@ const sandbox = {
             assert second_sequence["data"]["taskRef"] == "CASEKEY-L-0002", second_sequence
             assert first_sequence["data"]["repos"][0]["sourceRealpath"] == str(case_repo.resolve()), first_sequence
             assert first_sequence["data"]["repos"][0]["branch"] == "CASEKEY-L-0001", first_sequence
+
+            custom_token_settings_dir = tmp / "custom-token-create-pi-agent"
+            custom_token_workspace_root = tmp / "custom-token-create-workspaces"
+            os.environ["PI_CODING_AGENT_DIR"] = str(custom_token_settings_dir)
+            make_settings(custom_token_settings_dir / "settings.json", "hermes-coding-workspaces", {"workspaceRoot": str(custom_token_workspace_root), "projectRoots": [str(discovery_root)], "taskIdMiddleToken": "Q"})
+            custom_token_sequence = json.loads(handlers["pi_workspace_create"]({"project_key": "casekey", "prompt": "token sequence", "dryRun": True}))
+            assert custom_token_sequence["success"] is True, custom_token_sequence
+            assert custom_token_sequence["data"]["taskRef"] == "CASEKEY-Q-0001", custom_token_sequence
+            assert custom_token_sequence["data"]["repos"][0]["branch"] == "CASEKEY-Q-0001", custom_token_sequence
+            token_validate = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"taskIdMiddleToken": "Q"}}))
+            assert token_validate["success"] is True and token_validate["data"]["config"]["taskIdMiddleToken"] == "Q", token_validate
+            token_saved = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"workspaceRoot": str(custom_token_workspace_root), "projectRoots": [str(discovery_root)], "taskIdMiddleToken": "Q"}}))
+            assert token_saved["success"] is True and token_saved["data"]["config"]["taskIdMiddleToken"] == "Q", token_saved
+            token_doc = json.loads((custom_token_settings_dir / "settings.json").read_text(encoding="utf8"))
+            assert token_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]["taskIdMiddleToken"] == "Q", token_doc
             os.environ["PI_CODING_AGENT_DIR"] = str(pi_dir)
 
             deterministic_workspace_root = tmp / "deterministic-workspaces"
@@ -635,6 +650,10 @@ const sandbox = {
             assert "diagnostics" not in valid_config["data"]["config"], valid_config
             custom_harness_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"harness": {"id": "noop", "command": "/bin/echo noop"}, "herdr": {"bin": "herdr", "split": "right"}}}))
             assert custom_harness_config["success"] is True and custom_harness_config["data"]["config"]["harness"]["id"] == "noop", custom_harness_config
+            token_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"taskIdMiddleToken": "M"}}))
+            assert token_config["success"] is True and token_config["data"]["config"]["taskIdMiddleToken"] == "M", token_config
+            invalid_token_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"taskIdMiddleToken": "bad token"}}))
+            assert invalid_token_config["success"] is False and "taskIdMiddleToken" in invalid_token_config["error"], invalid_token_config
             unknown_harness_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"harness": "missing-harness"}}))
             assert unknown_harness_config["success"] is False and "unknown harness" in unknown_harness_config["error"], unknown_harness_config
             invalid_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"workspaceRoot": str(workspace_root), "projectRoots": [str(tmp / "missing")]}}))
@@ -766,15 +785,18 @@ const sandbox = {
             assert effective_config["data"]["config"]["maxDiscoveryDepth"] == 4, effective_config
             assert "bin" not in effective_config["data"]["config"]["bridge"], effective_config
             assert effective_config["data"]["config"]["fallback"]["requireVerifiedCwd"] is True, effective_config
+            assert effective_config["data"]["config"]["taskIdMiddleToken"] == "L", effective_config
             assert effective_config["data"]["config"]["dashboard"]["maxItems"] == 9, effective_config
             assert "diagnostics" not in effective_config["data"]["config"], effective_config
             editor = effective_config["data"].get("editor") or {}
             editor_fields = [field for section in editor.get("sections", []) for field in section.get("fields", [])]
             assert editor.get("defaults") and any(field.get("path") == "projectRoots" and field.get("control") == "textarea" for field in editor_fields), editor
             pi_field = next((field for field in editor_fields if field.get("path") == "piBin"), None)
+            task_token_field = next((field for field in editor_fields if field.get("path") == "taskIdMiddleToken"), None)
             herdr_section = next((section for section in editor.get("sections", []) if section.get("title") == "Herdr communication"), {})
             legacy_section = next((section for section in editor.get("sections", []) if section.get("title") == "Legacy compatibility"), {})
             assert pi_field and pi_field.get("label") == "Legacy Pi command alias" and "Compatibility input" in pi_field.get("help", ""), pi_field
+            assert task_token_field and task_token_field.get("label") == "Task ID middle token" and task_token_field.get("placeholder") == "L", task_token_field
             assert herdr_section and legacy_section and legacy_section.get("advanced") is True, editor
             assert not any(field.get("path") == "bridge.bin" for field in editor_fields), editor_fields
             herdr_bin_field = next((field for field in editor_fields if field.get("path") == "herdr.bin"), None)
