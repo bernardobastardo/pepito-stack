@@ -1,6 +1,6 @@
-"""Hermes Pi Workspaces dashboard plugin backend routes.
+"""Hermes Coding Workspaces dashboard plugin backend routes.
 
-Mounted at /api/plugins/hermes-pi-workspaces/ by the Hermes dashboard plugin
+Mounted at /api/plugins/hermes-coding-workspaces/ by the Hermes dashboard plugin
 system. This layer is intentionally thin and delegates to existing workspace
 and config services so tool and dashboard behavior cannot drift.
 """
@@ -45,7 +45,7 @@ except ImportError:  # Allows local verification without FastAPI installed.
 log = logging.getLogger(__name__)
 router = APIRouter()
 _PLUGIN_ROOT = Path(__file__).resolve().parents[1]
-_PACKAGE_NAME = "_hermes_pi_workspaces_dashboard_backend"
+_PACKAGE_NAME = "_hermes_coding_workspaces_dashboard_backend"
 _ACTIONS = {"send", "follow-up", "steer", "abort", "stop", "attach", "open", "clean", "inspect", "detail", "refresh"}
 
 
@@ -59,7 +59,7 @@ def _load_backend_package():
         submodule_search_locations=[str(_PLUGIN_ROOT)],
     )
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"could not load Hermes Pi Workspaces package from {_PLUGIN_ROOT}")
+        raise RuntimeError(f"could not load Hermes Coding Workspaces package from {_PLUGIN_ROOT}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[_PACKAGE_NAME] = module
     spec.loader.exec_module(module)
@@ -111,6 +111,9 @@ def _known_config_value_error(exc: ValueError) -> bool:
         "unknown bridge config field",
         "unknown fallback config field",
         "unknown compatibility config field",
+        "unknown harness",
+        "harness ",
+        "herdr.split must be",
         "commandTimeoutMs must be positive",
         "maxDiscoveryDepth must be non-negative",
         "workspaceRoot is required",
@@ -137,12 +140,12 @@ def _error_payload(exc: Exception, *, operation: str, task_ref: str | None = Non
     is_workspace = wm is not None and isinstance(exc, getattr(wm, "WorkspaceError"))
     is_config_validation = isinstance(exc, ValueError) and _known_config_value_error(exc)
     expected = is_workspace_validation or is_workspace or is_config_validation
-    correlation_id = f"hpw-{secrets.token_hex(6)}"
+    correlation_id = f"hcw-{secrets.token_hex(6)}"
     if expected:
         safe_error = str(exc)
         code = "validation-error" if is_workspace_validation or is_config_validation else "workspace-error"
     else:
-        log.exception("Unexpected Hermes Pi Workspaces dashboard API error operation=%s taskRef=%s correlationId=%s", operation, task_ref, correlation_id)
+        log.exception("Unexpected Hermes Coding Workspaces dashboard API error operation=%s taskRef=%s correlationId=%s", operation, task_ref, correlation_id)
         safe_error = f"unexpected dashboard API error during {operation}; see server logs with correlation id {correlation_id}"
         code = "unexpected-error"
     diagnostic = {"operation": operation, "code": code, "message": safe_error, "correlationId": correlation_id}

@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import resolve_config
-from .runtime_state import build_snapshot
-from .transports import TransportRouter, apply_outcome_to_prompt
+from .runtime_state import build_snapshot, herdr_send_target
+from .transports import TransportRouter, apply_outcome_to_prompt, harness_protocol
 from . import workspace_manager as wm
 
 
@@ -66,7 +66,7 @@ class WorkspaceControlService:
     def abort(self, task_id: str) -> dict[str, Any]:
         task_path, metadata = self._load(task_id)
         snapshot = build_snapshot(task_path, metadata, self.config).to_dict()
-        wm.write_history_event(task_path, {"type": "control", "action": "abort", "status": "unavailable", "reason": "semantic abort is unsupported without bridge abort support"})
+        wm.write_history_event(task_path, {"type": "control", "action": "abort", "status": "unavailable", "reason": "semantic abort is unsupported for generic Herdr harnesses"})
         return {
             "success": False,
             "data": {
@@ -83,16 +83,17 @@ class WorkspaceControlService:
 
     def attach(self, task_id: str) -> dict[str, Any]:
         snapshot = self.snapshot(task_id)
-        session = snapshot.get("metadata", {}).get("tmux", {}).get("sessionName")
-        if not session:
-            return self._action_result("attach", "unavailable", snapshot.get("metadata", {}), reason="no tmux session recorded")
-        return self._action_result("attach", "manual-action-required", snapshot.get("metadata", {}), commands=[f"tmux attach -t {session}"])
+        herdr = snapshot.get("metadata", {}).get("herdr", {})
+        pane_id = herdr.get("paneId") or herdr.get("launch", {}).get("herdrPane")
+        if not pane_id:
+            return self._action_result("attach", "unavailable", snapshot.get("metadata", {}), reason="no Herdr pane recorded")
+        return self._action_result("attach", "manual-action-required", snapshot.get("metadata", {}), commands=[f"herdr pane get {pane_id}", f"herdr pane focus --pane {pane_id}"])
 
     def open(self, task_id: str, prompt: str | None = None) -> dict[str, Any]:
         task_path, metadata = self._load(task_id)
         result = wm.apply_launch_and_prompt(task_path, metadata, self.args, self.config.to_legacy_settings(), prompt, kind="open", record_undelivered_prompt=False)
         snapshot = build_snapshot(task_path, metadata, self.config).to_dict()
-        launch = metadata.get("tmux", {}).get("launch", {})
+        launch = metadata.get("herdr", {}).get("launch", {})
         if result.get("prompt") is not None:
             return result["prompt"]
         if launch.get("status") in {"launched", "reused"}:
@@ -102,7 +103,7 @@ class WorkspaceControlService:
                 "summary": f"open {launch.get('status')} for {metadata.get('taskRef')}",
             }
         path = snapshot.get("taskWorkspacePath")
-        return self._action_result("open", "manual-action-required", metadata, commands=[f"cd {path}"], reason="visible runtime/Pi launch unavailable")
+        return self._action_result("open", "manual-action-required", metadata, commands=[f"cd {path}"], reason="Herdr harness launch unavailable")
 
     def clean(self, task_id: str, *, confirm: bool = False) -> dict[str, Any]:
         return wm.clean_workspace({**self.args, "task_id": task_id, "confirm": confirm})
@@ -125,27 +126,26 @@ class WorkspaceControlService:
 def capabilities_for_snapshot(snapshot: dict[str, Any], config: dict[str, Any] | None = None) -> dict[str, Any]:
     metadata = snapshot.get("metadata", {})
     workspace_ready = snapshot.get("workspaceState") == "ready"
-    session_active = snapshot.get("sessionState") == "active"
     task_active = snapshot.get("taskState") in {"running", "thinking", "waiting"}
-    bridge = snapshot.get("bridge", {})
-    tmux = snapshot.get("tmux", {})
-    fallback = (config or {}).get("fallback", {})
-    can_bridge = bridge.get("status") == "live"
-    can_tmux = bool(fallback.get("allowTmuxSendKeys")) and tmux.get("cwdStatus") == "verified"
-    manual_available = workspace_ready
-    send_available = workspace_ready and (can_bridge or can_tmux or manual_available)
+    herdr = metadata.get("herdr", {}) if isinstance(metadata.get("herdr"), dict) else {}
+    pane_id = herdr.get("paneId") or herdr.get("launch", {}).get("herdrPane")
+    can_herdr = bool(herdr_send_target(metadata)) and herdr.get("available") is True
+    transport = harness_protocol(metadata)
+    if transport == "terminal":
+        transport = "herdr"
+    send_available = workspace_ready and can_herdr
     return {
         "taskRef": metadata.get("taskRef"),
         "actions": {
             "inspect": {"available": True, "reason": "metadata record is discoverable"},
             "refresh": {"available": True, "reason": "snapshot is rebuildable"},
-            "send": {"available": send_available, "transport": "bridge" if can_bridge else "tmux-fallback" if can_tmux else "manual", "degraded": not can_bridge},
-            "follow-up": {"available": send_available, "transport": "bridge" if can_bridge else "tmux-fallback" if can_tmux else "manual", "degraded": not can_bridge},
-            "steer": {"available": send_available and task_active, "reason": None if task_active else "steer requires a running/thinking/waiting task"},
-            "abort": {"available": False, "reason": "semantic abort unsupported without bridge abort capability"},
-            "stop": {"available": bool(metadata.get("tmux", {}).get("sessionName")), "reason": "destructive tmux session stop; separate from abort"},
-            "attach": {"available": session_active, "reason": None if session_active else "requires active or recoverable tmux session"},
-            "open": {"available": True, "reason": "launches or reuses the workspace visible runtime/Pi session"},
+            "send": {"available": send_available, "transport": transport, "degraded": False if can_herdr else True, "reason": None if can_herdr else "Herdr send target unavailable"},
+            "follow-up": {"available": send_available, "transport": transport, "degraded": False if can_herdr else True, "reason": None if can_herdr else "Herdr send target unavailable"},
+            "steer": {"available": send_available and task_active, "transport": transport, "reason": None if task_active else "steer requires a running/thinking/waiting task"},
+            "abort": {"available": False, "reason": "semantic abort unsupported for generic Herdr harnesses"},
+            "stop": {"available": bool(pane_id or herdr.get("workspaceId")), "reason": "destructive Herdr pane/workspace stop; separate from abort"},
+            "attach": {"available": bool(pane_id), "reason": None if pane_id else "requires recorded Herdr pane"},
+            "open": {"available": True, "reason": "launches or reuses the workspace Herdr harness session"},
             "clean": {"available": True, "reason": "requires confirm=true"},
         },
     }

@@ -1,4 +1,4 @@
-"""Shared configuration schema for Hermes-owned Pi workspaces.
+"""Shared configuration schema for Hermes-owned coding workspaces.
 
 Slash/tool inputs and dashboard settings resolve through this module so both
 surfaces use the same field names, defaults, validation, and diagnostics.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -18,6 +19,13 @@ DEFAULT_WORKSPACE_ROOT = "~/pepito/workspaces"
 DEFAULT_COMMAND_TIMEOUT_MS = 120000
 DEFAULT_MAX_DISCOVERY_DEPTH = 6
 DEFAULT_BRIDGE_BIN = "pi-bridge"
+DEFAULT_HERDR_BIN = "herdr"
+BUILTIN_HARNESSES = {
+    "pi": {"label": "Pi", "command": "pi", "protocol": "terminal", "initialPromptMode": "argv"},
+    "claude-code": {"label": "Claude Code", "command": "claude"},
+    "opencode": {"label": "OpenCode", "command": "opencode"},
+    "codex": {"label": "Codex", "command": "codex", "initialPromptMode": "argv"},
+}
 
 LEGACY_KEY_MAP = {
     "workspace_root": "workspaceRoot",
@@ -25,6 +33,8 @@ LEGACY_KEY_MAP = {
     "reuse": "reuseExisting",
     "tmux": "tmuxEnabled",
     "launch_pi": "launchPiDefault",
+    "launch_harness": "launchHarnessDefault",
+    "harness_id": "harness",
     "pi_bin": "piBin",
     "piCommand": "piBin",
     "timeout": "legacyTimeoutSeconds",
@@ -44,10 +54,12 @@ LEGACY_KEY_MAP = {
     "workspaceBridgeBin": "bridge.bin",
 }
 
-CANONICAL_CONFIG_KEY = "hermes-pi-workspaces"
-CONFIG_STORAGE_FORMAT = 'vstack.extensionManager.config["hermes-pi-workspaces"]'
+CANONICAL_CONFIG_KEY = "hermes-coding-workspaces"
+LEGACY_CONFIG_KEY = "hermes-pi-workspaces"
+CONFIG_STORAGE_FORMAT = 'vstack.extensionManager.config["hermes-coding-workspaces"]'
+LEGACY_CONFIG_STORAGE_FORMAT = 'vstack.extensionManager.config["hermes-pi-workspaces"]'
 
-PLUGIN_CONFIG_KEYS = (CANONICAL_CONFIG_KEY,)
+PLUGIN_CONFIG_KEYS = (LEGACY_CONFIG_KEY, CANONICAL_CONFIG_KEY)
 
 
 @dataclass
@@ -94,6 +106,26 @@ class BridgeConfig:
 
 
 @dataclass
+class HerdrConfig:
+    enabled: bool = True
+    bin: str = DEFAULT_HERDR_BIN
+    require: bool = True
+    focus: bool = False
+    split: str = "right"
+
+
+@dataclass
+class HarnessConfig:
+    id: str = "pi"
+    label: str = "Pi"
+    command: str = "pi"
+    argv: list[str] = field(default_factory=lambda: ["pi"])
+    env: dict[str, str] = field(default_factory=dict)
+    protocol: str = "terminal"
+    initialPromptMode: str = "none"
+
+
+@dataclass
 class FallbackConfig:
     enabled: bool = True
     allowTmuxSendKeys: bool = False
@@ -128,7 +160,11 @@ class WorkspaceConfig:
     tmuxEnabled: bool = True
     runtimeSelection: str = "auto"
     launchPiDefault: bool = True
+    launchHarnessDefault: bool = True
     piBin: str = "pi"
+    harness: HarnessConfig = field(default_factory=HarnessConfig)
+    harnesses: dict[str, Any] = field(default_factory=dict)
+    herdr: HerdrConfig = field(default_factory=HerdrConfig)
     commandTimeoutMs: int = DEFAULT_COMMAND_TIMEOUT_MS
     maxDiscoveryDepth: int = DEFAULT_MAX_DISCOVERY_DEPTH
     dashboard: DashboardConfig = field(default_factory=DashboardConfig)
@@ -150,6 +186,12 @@ class WorkspaceConfig:
             for root in self.projectRoots:
                 if not root.exists() or not root.is_dir():
                     raise ValueError(f"invalid project root: {root}")
+        if not self.harness.id:
+            raise ValueError("harness id is required")
+        if not self.harness.argv:
+            raise ValueError(f"harness {self.harness.id} command is required")
+        if self.herdr.split not in {"right", "down"}:
+            raise ValueError("herdr.split must be one of: right, down")
 
     def to_legacy_settings(self) -> dict[str, Any]:
         return {
@@ -159,8 +201,12 @@ class WorkspaceConfig:
             "reuse_existing": self.reuseExisting,
             "tmux_enabled": self.tmuxEnabled,
             "runtime_selection": self.runtimeSelection,
-            "launch_pi": self.launchPiDefault,
+            "launch_pi": self.launchHarnessDefault,
+            "launch_harness": self.launchHarnessDefault,
             "pi_bin": self.piBin,
+            "harness": asdict(self.harness),
+            "harnesses": self.harnesses,
+            "herdr": asdict(self.herdr),
             "max_depth": self.maxDiscoveryDepth,
             "command_timeout": max(1, int(self.commandTimeoutMs / 1000)),
             "command_timeout_ms": self.commandTimeoutMs,
@@ -262,6 +308,16 @@ def read_settings_file(path: Path) -> dict[str, Any]:
             continue
         normalized, source_diagnostics = normalize_keys(value, key)
         _merge(merged, normalized)
+        if key == LEGACY_CONFIG_KEY:
+            diagnostics.append(
+                SourceDiagnostic(
+                    "config",
+                    key,
+                    key,
+                    True,
+                    "legacy plugin config key mapped to hermes-coding-workspaces",
+                ).to_dict()
+            )
         diagnostics.extend(diag.to_dict() for diag in source_diagnostics)
     if "hermesPiWorkspaces" in parsed:
         value = parsed.get("hermesPiWorkspaces")
@@ -347,19 +403,88 @@ def _path_list(value: Any) -> list[Path]:
     return [expand_path(item) for item in values if str(item).strip()]
 
 
+def _string_map(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): str(v) for k, v in value.items() if v is not None}
+
+
+def _argv_from_command(command: Any) -> list[str]:
+    if isinstance(command, (list, tuple)):
+        return [str(item) for item in command if str(item).strip()]
+    text = str(command or "").strip()
+    return shlex.split(text) if text else []
+
+
+def _harness_specs(raw_harnesses: Any) -> dict[str, dict[str, Any]]:
+    specs = {key: dict(value) for key, value in BUILTIN_HARNESSES.items()}
+    if isinstance(raw_harnesses, dict):
+        for key, value in raw_harnesses.items():
+            harness_id = str(key).strip()
+            if not harness_id:
+                continue
+            if isinstance(value, str):
+                specs[harness_id] = {"label": harness_id, "command": value}
+            elif isinstance(value, dict):
+                specs[harness_id] = {"label": value.get("label") or harness_id, **value}
+    return specs
+
+
+def resolve_harness_config(merged: dict[str, Any]) -> HarnessConfig:
+    specs = _harness_specs(merged.get("harnesses"))
+    raw = merged.get("harness")
+    if raw in (None, ""):
+        raw = {"id": "pi"}
+    if isinstance(raw, str):
+        harness_id = raw.strip()
+        override: dict[str, Any] = {}
+    elif isinstance(raw, dict):
+        harness_id = str(raw.get("id") or raw.get("name") or "").strip() or "pi"
+        override = raw
+    else:
+        raise ValueError("harness must be a string or object")
+    spec = dict(specs.get(harness_id) or {})
+    spec.update({k: v for k, v in override.items() if v is not None})
+    if not spec:
+        raise ValueError(f"unknown harness: {harness_id}")
+    command_value = spec.get("argv") if spec.get("argv") is not None else spec.get("command")
+    if command_value in (None, "") and harness_id == "pi":
+        command_value = merged.get("piBin") or os.environ.get("PI_BIN") or "pi"
+    argv = _argv_from_command(command_value)
+    if not argv:
+        raise ValueError(f"harness {harness_id} command is required")
+    protocol = str(spec.get("protocol") or spec.get("communication") or "terminal").strip().lower()
+    initial_prompt_mode = str(spec.get("initialPromptMode") or spec.get("initial_prompt_mode") or "none").strip().lower()
+    if protocol == "pi-rpc" and "--mode" not in argv:
+        argv = [*argv, "--mode", "rpc"]
+    return HarnessConfig(
+        id=harness_id,
+        label=str(spec.get("label") or harness_id),
+        command=" ".join(shlex.quote(part) for part in argv),
+        argv=argv,
+        env=_string_map(spec.get("env")),
+        protocol=protocol,
+        initialPromptMode=initial_prompt_mode,
+    )
+
+
 def resolve_launch_intent(args: dict[str, Any] | None, config: "WorkspaceConfig") -> LaunchIntent:
     raw = {k: v for k, v in dict(args or {}).items() if v is not None}
     normalized, _ = normalize_keys(raw, "launch-intent")
     explicit_tmux = "tmuxEnabled" in normalized
-    explicit_launch_pi = "launchPiDefault" in normalized or "launchPi" in raw
+    explicit_launch_pi = "launchPiDefault" in normalized or "launchPi" in raw or "launchHarnessDefault" in normalized or "launchHarness" in raw
     tmux_requested = _bool(normalized.get("tmuxEnabled"), config.tmuxEnabled)
-    if "launchPiDefault" in normalized:
+    if "launchHarnessDefault" in normalized:
+        launch_value = normalized.get("launchHarnessDefault")
+    elif "launchHarness" in raw:
+        launch_value = raw.get("launchHarness")
+    elif "launchPiDefault" in normalized:
         launch_value = normalized.get("launchPiDefault")
     elif "launchPi" in raw:
         launch_value = raw.get("launchPi")
     else:
-        launch_value = config.launchPiDefault
-    launch_pi_requested = _bool(launch_value, config.launchPiDefault)
+        launch_value = config.launchHarnessDefault
+    launch_pi_requested = _bool(launch_value, config.launchHarnessDefault)
     if not tmux_requested and explicit_tmux and not explicit_launch_pi:
         launch_pi_requested = False
     return LaunchIntent(tmux_requested, launch_pi_requested, explicit_tmux, explicit_launch_pi)
@@ -373,7 +498,11 @@ CONFIG_FIELDS = {
     "tmuxEnabled",
     "runtimeSelection",
     "launchPiDefault",
+    "launchHarnessDefault",
     "piBin",
+    "harness",
+    "harnesses",
+    "herdr",
     "commandTimeoutMs",
     "maxDiscoveryDepth",
     "dashboard",
@@ -391,6 +520,7 @@ RESPONSE_ONLY_CONFIG_FIELDS = {
 NESTED_CONFIG_FIELDS = {
     "dashboard": {"enabled", "defaultMode", "autoShow", "refreshIntervalMs", "maxItems", "showInactive", "showExternal", "refreshRuntime"},
     "bridge": {"enabled", "discoveryTimeoutMs", "requireAckForInteractiveControls", "extensionOverride"},
+    "herdr": {"enabled", "bin", "require", "focus", "split"},
     "fallback": {"enabled", "allowTmuxSendKeys", "requireVerifiedCwd", "labelDegradedControls"},
     "compatibility": {"readLegacyMetadata", "deprecationWarnings", "compatibilityWindow"},
 }
@@ -407,15 +537,13 @@ def config_editor_metadata() -> dict[str, Any]:
                 "defaultOpen": False,
                 "fields": [
                     {"path": "workspaceRoot", "label": "Workspace root", "control": "text", "placeholder": DEFAULT_WORKSPACE_ROOT},
-                    {"path": "piBin", "label": "Pi command", "control": "text", "placeholder": "pi", "help": "Command launched inside the selected visible runtime with exec. Default is pi; this is not pi-bridge."},
                     {"path": "commandTimeoutMs", "label": "Command timeout ms", "control": "number", "min": 1},
                     {"path": "maxDiscoveryDepth", "label": "Max discovery depth", "control": "number", "min": 0},
                     {"path": "projectRoots", "label": "Project roots", "control": "textarea", "rows": 5, "placeholder": "/home/you/projects\n/home/you/other-projects", "help": "One root per line. These roots are scanned for pepito.toml repositories."},
                     {"path": "enabled", "label": "Workspaces enabled", "control": "checkbox"},
                     {"path": "reuseExisting", "label": "Reuse existing workspace", "control": "checkbox"},
-                    {"path": "tmuxEnabled", "label": "Use visible sessions", "control": "checkbox"},
-                    {"path": "runtimeSelection", "label": "Visible runtime", "control": "select", "options": [{"value": "auto", "label": "Auto (Herdr, then tmux)"}, {"value": "tmux", "label": "tmux"}, {"value": "herdr", "label": "Herdr"}], "help": "auto prefers Herdr when HERDR_ENV=1 or HERDR_SOCKET_PATH is set and the herdr CLI is available, then falls back to tmux."},
-                    {"path": "launchPiDefault", "label": "Launch Pi by default", "control": "checkbox"},
+                    {"path": "launchHarnessDefault", "label": "Launch harness by default", "control": "checkbox", "help": "When enabled, Hermes starts the selected coding harness through Herdr."},
+                    {"path": "runtimeSelection", "label": "Runtime broker", "control": "select", "options": [{"value": "herdr", "label": "Herdr"}, {"value": "auto", "label": "Auto compatibility"}, {"value": "tmux", "label": "Legacy tmux compatibility"}], "help": "Herdr is the canonical broker. auto/tmux are accepted only for migration diagnostics and do not provide prompt/control fallback."},
                 ],
             },
             {
@@ -434,34 +562,47 @@ def config_editor_metadata() -> dict[str, Any]:
                 ],
             },
             {
-                "title": "Bridge control",
-                "description": "pi-session-bridge must be loaded in the launched Pi session. The pi-bridge control client is resolved from PATH by default and is not the Pi launcher.",
+                "title": "Harness",
+                "description": "Selected AI coding harness launched through Herdr.",
                 "defaultOpen": False,
                 "fields": [
-                    {"path": "bridge.discoveryTimeoutMs", "label": "Bridge discovery timeout ms", "control": "number", "min": 1, "help": "How long Hermes waits for the launched Pi session to appear in pi-session-bridge."},
-                    {"path": "bridge.enabled", "label": "Bridge control enabled", "control": "checkbox"},
-                    {"path": "bridge.requireAckForInteractiveControls", "label": "Require ack for interactive controls", "control": "checkbox"},
+                    {
+                        "path": "harness.id",
+                        "label": "Default harness id",
+                        "control": "select",
+                        "options": [{"value": "pi", "label": "Pi"}, {"value": "claude-code", "label": "Claude Code"}, {"value": "opencode", "label": "OpenCode"}, {"value": "codex", "label": "Codex"}],
+                        "help": (
+                            "Global default harness. Project pepito.toml can override it with [runtime].harness or "
+                            "[workspace].harness. Built-in harness ids can be overridden by harnesses.<id> configuration."
+                        ),
+                    },
+                    {"path": "piBin", "label": "Legacy Pi command alias", "control": "text", "placeholder": "pi", "help": "Compatibility input for harness id pi. New custom harnesses should use harness/harnesses config."},
                 ],
             },
             {
-                "title": "Advanced bridge session options",
-                "description": "Rare session-bridge overrides. Hermes always resolves the pi-bridge runtime tool automatically; no bridge client path is configured here.",
+                "title": "Herdr communication",
+                "description": "Herdr owns workspace runtime launch, prompt delivery, and interactive controls.",
+                "defaultOpen": False,
+                "fields": [
+                    {"path": "herdr.enabled", "label": "Herdr enabled", "control": "checkbox"},
+                    {"path": "herdr.bin", "label": "Herdr command", "control": "text", "placeholder": "herdr"},
+                    {"path": "herdr.require", "label": "Require Herdr", "control": "checkbox"},
+                    {"path": "herdr.focus", "label": "Focus Herdr pane", "control": "checkbox"},
+                    {"path": "herdr.split", "label": "Herdr split", "control": "select", "options": [{"value": "right", "label": "Right"}, {"value": "down", "label": "Down"}]},
+                ],
+            },
+            {
+                "title": "Legacy compatibility",
+                "description": "Migration-window readers for old Pi/tmux/bridge settings and metadata. These are not canonical communication paths.",
                 "advanced": True,
                 "defaultOpen": False,
                 "fields": [
-                    {"path": "bridge.extensionOverride", "label": "Session bridge extension override", "control": "text", "placeholder": "Optional", "blankAsNull": True, "help": "Advanced only. Leave blank unless a non-default pi-session-bridge extension identity is required."},
-                ],
-            },
-            {
-                "title": "Fallback and compatibility",
-                "description": "Degraded transport and migration-window behavior.",
-                "defaultOpen": False,
-                "fields": [
                     {"path": "compatibility.compatibilityWindow", "label": "Compatibility window", "control": "text", "placeholder": "migration"},
-                    {"path": "fallback.enabled", "label": "Fallback enabled", "control": "checkbox"},
-                    {"path": "fallback.allowTmuxSendKeys", "label": "Allow tmux send-keys fallback", "control": "checkbox"},
-                    {"path": "fallback.requireVerifiedCwd", "label": "Require verified cwd", "control": "checkbox"},
-                    {"path": "fallback.labelDegradedControls", "label": "Label degraded controls", "control": "checkbox"},
+                    {"path": "tmuxEnabled", "label": "Accept legacy tmuxEnabled flag", "control": "checkbox"},
+                    {"path": "bridge.enabled", "label": "Read legacy bridge evidence", "control": "checkbox"},
+                    {"path": "bridge.discoveryTimeoutMs", "label": "Legacy bridge discovery timeout ms", "control": "number", "min": 1},
+                    {"path": "fallback.enabled", "label": "Read legacy fallback settings", "control": "checkbox"},
+                    {"path": "fallback.allowTmuxSendKeys", "label": "Read legacy tmux send-keys flag", "control": "checkbox"},
                     {"path": "compatibility.readLegacyMetadata", "label": "Read legacy metadata", "control": "checkbox"},
                     {"path": "compatibility.deprecationWarnings", "label": "Show deprecation warnings", "control": "checkbox"},
                 ],
@@ -534,6 +675,10 @@ def validate_config_shape(payload: dict[str, Any]) -> None:
         raise ValueError("projectRoots must be a string or array of strings")
     if "runtimeSelection" in payload and str(payload["runtimeSelection"]).strip().lower() not in {"auto", "tmux", "herdr"}:
         raise ValueError("runtimeSelection must be one of: auto, tmux, herdr")
+    if "harness" in payload and not isinstance(payload["harness"], (str, dict)):
+        raise ValueError("harness must be a string or object")
+    if "harnesses" in payload and not isinstance(payload["harnesses"], dict):
+        raise ValueError("harnesses must be an object")
 
 
 def canonical_persisted_config(args: dict[str, Any] | None = None, *, validate_roots: bool = False) -> dict[str, Any]:
@@ -674,22 +819,28 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
     else:
         command_timeout = DEFAULT_COMMAND_TIMEOUT_MS
 
-    for section in ("dashboard", "bridge", "fallback", "compatibility"):
+    for section in ("dashboard", "bridge", "herdr", "fallback", "compatibility"):
         if section in merged and not isinstance(merged.get(section), dict):
             diagnostics.append({"field": section, "source": "resolved", "key": section, "message": f"{section} must be an object; defaults were used"})
     dashboard = merged.get("dashboard") if isinstance(merged.get("dashboard"), dict) else {}
     bridge = {key: value for key, value in merged.get("bridge", {}).items() if key != "bin"} if isinstance(merged.get("bridge"), dict) else {}
+    herdr = merged.get("herdr") if isinstance(merged.get("herdr"), dict) else {}
     fallback = merged.get("fallback") if isinstance(merged.get("fallback"), dict) else {}
     compatibility = merged.get("compatibility") if isinstance(merged.get("compatibility"), dict) else {}
 
     tmux_enabled = _bool(merged.get("tmuxEnabled"), True)
-    runtime_selection = str(merged.get("runtimeSelection") or "auto").strip().lower()
+    runtime_selection = str(merged.get("runtimeSelection") or "herdr").strip().lower()
     if runtime_selection not in {"auto", "tmux", "herdr"}:
-        diagnostics.append({"field": "runtimeSelection", "source": "resolved", "key": "runtimeSelection", "message": "invalid runtimeSelection; defaulting to auto"})
-        runtime_selection = "auto"
-    launch_pi_default = _bool(merged.get("launchPiDefault") if "launchPiDefault" in merged else merged.get("launchPi"), True)
-    if not tmux_enabled and "launchPiDefault" not in merged and "launchPi" not in merged:
-        launch_pi_default = False
+        diagnostics.append({"field": "runtimeSelection", "source": "resolved", "key": "runtimeSelection", "message": "invalid runtimeSelection; defaulting to herdr"})
+        runtime_selection = "herdr"
+    launch_harness_default = _bool(
+        merged.get("launchHarnessDefault") if "launchHarnessDefault" in merged else merged.get("launchPiDefault") if "launchPiDefault" in merged else merged.get("launchPi"),
+        True,
+    )
+    if not tmux_enabled and "launchHarnessDefault" not in merged and "launchPiDefault" not in merged and "launchPi" not in merged:
+        launch_harness_default = False
+    harness_config = resolve_harness_config(merged)
+    pi_bin = str(merged.get("piBin") or (harness_config.argv[0] if harness_config.id == "pi" else os.environ.get("PI_BIN") or "pi"))
 
     config = WorkspaceConfig(
         enabled=_bool(merged.get("enabled"), True),
@@ -698,8 +849,18 @@ def resolve_config(args: dict[str, Any] | None = None, *, require_project_roots:
         reuseExisting=_bool(merged.get("reuseExisting"), True),
         tmuxEnabled=tmux_enabled,
         runtimeSelection=runtime_selection,
-        launchPiDefault=launch_pi_default,
-        piBin=str(merged.get("piBin") or os.environ.get("PI_BIN") or "pi"),
+        launchPiDefault=launch_harness_default,
+        launchHarnessDefault=launch_harness_default,
+        piBin=pi_bin,
+        harness=harness_config,
+        harnesses=merged.get("harnesses") if isinstance(merged.get("harnesses"), dict) else {},
+        herdr=HerdrConfig(
+            enabled=_bool(herdr.get("enabled"), True),
+            bin=str(herdr.get("bin") or DEFAULT_HERDR_BIN),
+            require=_bool(herdr.get("require"), True),
+            focus=_bool(herdr.get("focus"), False),
+            split=str(herdr.get("split") or "right"),
+        ),
         commandTimeoutMs=command_timeout,
         maxDiscoveryDepth=_int(merged.get("maxDiscoveryDepth"), DEFAULT_MAX_DISCOVERY_DEPTH),
         dashboard=DashboardConfig(

@@ -1,0 +1,85 @@
+project:
+  name: pepito-stack
+  key: STA
+  root: /home/bernat/personal/pepito-stack
+  type: vstack source catalog
+  current_commit: 0d65df1
+  context:
+    - Root assets live in vstack-native locations: agents/, skills/, pi-extensions/, extras/, and hermes-plugins/.
+    - Approved Pi extension packages are pi-agents-tmux, pi-agent-selector, and pi-runtimes.
+    - The current workspace package is hermes-plugins/hermes-coding-workspaces until an approved change supersedes it.
+  guardrails:
+    - Do not mutate /home/bernat/personal/pepito-agent unless the user explicitly changes scope.
+    - Do not add extensions/pepito-ai.ts, extensions/sdd-init.ts, optional extension wrappers, or bin/pi-workspace.js without new approval.
+    - Validate inventory with node scripts/verify-vstack-migration.mjs after migration-related edits.
+
+sdd:
+  default_mode: auto
+  artifact_store: both
+  phases:
+    - init
+    - explore
+    - proposal
+    - spec
+    - design
+    - tasks
+    - apply
+    - verify
+    - archive
+
+strict_tdd:
+  enabled: false
+  reason: Strict SDD flow was requested, but strict TDD was not explicitly requested. Use the validation runners below unless a later approved artifact enables strict TDD.
+
+validation:
+  primary_runner:
+    command: python -m compileall -q hermes-plugins/hermes-coding-workspaces && python hermes-plugins/hermes-coding-workspaces/verify_plugin.py && node scripts/verify-vstack-migration.mjs
+    scope: hermes workspace plugin plus vstack inventory
+  targeted_runners:
+    - command: python -m compileall -q hermes-plugins/hermes-coding-workspaces
+      scope: Python syntax for the Hermes workspace plugin
+    - command: python hermes-plugins/hermes-coding-workspaces/verify_plugin.py
+      scope: Hermes workspace plugin smoke and contract validation
+    - command: node scripts/verify-vstack-migration.mjs
+      scope: vstack catalog inventory and guardrail validation
+    - command: bun test ./tests ./extensions/subagent/__tests__
+      cwd: pi-extensions/pi-agents-tmux
+      scope: pi-agents-tmux package tests, only when that package is affected
+    - command: bun test ./tests
+      cwd: pi-extensions/pi-agent-selector
+      scope: pi-agent-selector package tests, only when that package is affected
+    - command: bun test ./tests
+      cwd: pi-extensions/pi-runtimes
+      scope: pi-runtimes package tests, only when that package is affected
+  discovered_tool_versions:
+    python: 3.14.5
+    node: v26.2.0
+    bun: 1.3.11
+    hermes: Hermes Agent v0.16.0 (2026.6.5)
+
+rules:
+  all:
+    - Preserve strict phase boundaries.
+    - Separate evidence from assumptions.
+    - Do not invent behavior, APIs, or workflow conventions not supported by user input, approved artifacts, documentation, or existing code.
+    - Keep artifacts concise and reviewable.
+  explore:
+    - Research https://herdr.dev/docs/ before Herdr API conclusions.
+    - Map current Herdr, tmux, pi-bridge, dashboard, metadata, and config coupling before proposing changes.
+  proposal:
+    - Scope the change to Herdr-mediated coding workspaces, arbitrary AI harness selection, and package/integration rename to hermes-coding-workspaces.
+    - Record compatibility and migration decisions as risks when unspecified.
+  spec:
+    - Specify required observable behavior only.
+    - Treat harness-specific launch details and Herdr API shapes as open until evidenced by Herdr docs or code.
+  design:
+    - Prefer the smallest viable design that removes unreliable direct intermediary assumptions.
+    - Document migration/compatibility treatment for existing hermes-pi-workspaces metadata, dashboard routes, settings keys, and tool names.
+  tasks:
+    - Include the review workload forecast required by sdd-tasks.
+    - Reference concrete paths or discovery targets.
+  apply:
+    - Do not implement beyond approved specs/design/tasks.
+    - Run relevant validation commands and record evidence.
+  verify:
+    - Verify package rename surfaces, Herdr-only communication path, harness selection behavior, and vstack inventory guardrails.

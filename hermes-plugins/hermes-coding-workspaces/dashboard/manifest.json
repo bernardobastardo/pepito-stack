@@ -1,0 +1,14 @@
+{
+  "name": "hermes-coding-workspaces",
+  "label": "Coding Workspaces",
+  "description": "Hermes-owned coding workspace status, runtime state, controls, and shared configuration.",
+  "icon": "Terminal",
+  "version": "0.2.0",
+  "tab": {
+    "path": "/coding-workspaces",
+    "position": "after:tools"
+  },
+  "slots": [],
+  "entry": "dist/index.js",
+  "api": "plugin_api.py"
+}

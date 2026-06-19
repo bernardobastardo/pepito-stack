@@ -15,7 +15,7 @@ from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 REPO_ROOT = PLUGIN_DIR.parents[1]
-PACKAGE_NAME = "hermes_pi_workspaces_test_plugin"
+PACKAGE_NAME = "hermes_coding_workspaces_test_plugin"
 TASK_ORCH_PACKAGE = "hermes_task_orchestrator_test_plugin"
 
 
@@ -58,12 +58,13 @@ def run(cmd: list[str], cwd: Path | None = None) -> None:
         raise RuntimeError(f"command failed {cmd}: {completed.stdout}\n{completed.stderr}")
 
 
-def make_repo(root: Path, name: str = "repo", *, project_name: str = "demo-repo", project_key: str | None = "demo") -> Path:
+def make_repo(root: Path, name: str = "repo", *, project_name: str = "demo-repo", project_key: str | None = "demo", runtime_harness: str | None = None) -> Path:
     repo = root / name
-    repo.mkdir()
+    repo.mkdir(parents=True)
     run(["git", "init", "-b", "main"], repo)
     key_line = f"key = '{project_key}'\n" if project_key is not None else ""
-    (repo / "pepito.toml").write_text(f"[project]\nname = '{project_name}'\n{key_line}\n[workspace]\ndefault_branch = 'main'\n", encoding="utf8")
+    runtime_line = f"harness = '{runtime_harness}'\n" if runtime_harness is not None else ""
+    (repo / "pepito.toml").write_text(f"[project]\nname = '{project_name}'\n{key_line}\n[runtime]\nmethod = 'auto'\n{runtime_line}[workspace]\ndefault_branch = 'main'\n", encoding="utf8")
     (repo / "README.md").write_text("demo\n", encoding="utf8")
     run(["git", "add", "."], repo)
     run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "init"], repo)
@@ -101,7 +102,7 @@ def main() -> None:
     module.register(ctx)
 
     names = [tool["name"] for tool in ctx.tools]
-    expected = {
+    legacy_tools = {
         "pi_workspace_config_get",
         "pi_workspace_config_set",
         "pi_workspace_config_validate",
@@ -122,11 +123,16 @@ def main() -> None:
         "pi_workspace_dashboard_capabilities",
         "pi_workspace_dashboard_action",
     }
+    canonical_tools = {name.replace("pi_workspace", "coding_workspace", 1) for name in legacy_tools}
+    expected = canonical_tools | legacy_tools
     missing = sorted(expected - set(names))
     if missing:
         raise AssertionError(f"missing tools: {missing}")
-    if any(tool.get("toolset") != "pi_workspaces" for tool in ctx.tools):
-        raise AssertionError("all tools must use pi_workspaces toolset")
+    toolsets = {tool["name"]: tool.get("toolset") for tool in ctx.tools}
+    if any(toolsets[name] != "coding_workspaces" for name in canonical_tools):
+        raise AssertionError({"canonical_toolsets": {name: toolsets.get(name) for name in sorted(canonical_tools)}})
+    if any(toolsets[name] != "pi_workspaces" for name in legacy_tools):
+        raise AssertionError({"legacy_toolsets": {name: toolsets.get(name) for name in sorted(legacy_tools)}})
 
     plugin_tools = []
     plugin_yaml_name = None
@@ -144,19 +150,19 @@ def main() -> None:
 
     manifest_path = PLUGIN_DIR / "dashboard" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf8"))
-    assert plugin_yaml_name == "hermes-pi-workspaces", plugin_yaml_name
-    assert manifest["name"] == plugin_yaml_name == "hermes-pi-workspaces", manifest
-    assert manifest["label"] == "Pi Workspaces", manifest
+    assert plugin_yaml_name == "hermes-coding-workspaces", plugin_yaml_name
+    assert manifest["name"] == plugin_yaml_name == "hermes-coding-workspaces", manifest
+    assert manifest["label"] == "Coding Workspaces", manifest
     assert manifest["entry"] == "dist/index.js", manifest
     assert manifest["api"] == "plugin_api.py", manifest
-    assert manifest["tab"]["path"] == "/pi-workspaces", manifest
+    assert manifest["tab"]["path"] == "/coding-workspaces", manifest
     assert manifest["version"] == plugin_yaml_version, manifest
     bundle_path = PLUGIN_DIR / "dashboard" / "dist" / "index.js"
     bundle = bundle_path.read_text(encoding="utf8")
-    assert "window.__HERMES_PLUGINS__.register(\"hermes-pi-workspaces\"" in bundle, bundle[:500]
+    assert "window.__HERMES_PLUGINS__.register(\"hermes-coding-workspaces\"" in bundle, bundle[:500]
     assert "CONFIG_DEFAULTS" not in bundle and "validateEditableConfig" not in bundle, "dashboard must not own config defaults or canonical validation"
     assert "backend-provided fields" in bundle, "dashboard config editor should be driven by backend metadata"
-    for route in ("/api/plugins/hermes-pi-workspaces", "/status", "/config", "/config/validate", "/actions/"):
+    for route in ("/api/plugins/hermes-coding-workspaces", "/status", "/config", "/config/validate", "/actions/"):
         assert route in bundle, route
     node_smoke = subprocess.run(
         [
@@ -194,20 +200,20 @@ function detailsNodes(node) { return flatten(node, []).filter((item) => item && 
 const fixtureData = {
   items: [{
     taskRef: 't1', state: 'waiting', sessionState: 'active', taskState: 'waiting', workspacePath: '/tmp/ws/t1', stateReason: 'waiting for input', degraded: true,
-    diagnostics: [{ message: 'bridge disabled' }],
+    diagnostics: [{ message: 'Herdr pane unavailable' }], herdrPaneId: 'pane-1', transport: 'herdr', transportStatus: 'live', harness: { id: 'opencode', label: 'OpenCode' },
     actions: {
       inspect: { available: true },
       refresh: { available: true },
       open: { available: true },
       abort: { available: false, reason: 'semantic abort unsupported' },
-      attach: { available: false, reason: 'requires active tmux' },
-      send: { available: true, degraded: true },
-      'follow-up': { available: true, degraded: true },
-      steer: { available: false, reason: 'steer unavailable' }
+      attach: { available: true, reason: 'recorded Herdr pane' },
+      send: { available: true, transport: 'herdr', degraded: false },
+      'follow-up': { available: true, transport: 'herdr', degraded: false },
+      steer: { available: false, transport: 'herdr', reason: 'steer unavailable' }
     }
   }],
   counts: { waiting: 1 },
-  config: { workspaceRoot: '/tmp/ws', projectRoots: ['/tmp/project'], maxDiscoveryDepth: 2, bridge: { enabled: false }, fallback: { enabled: true, allowTmuxSendKeys: false, requireVerifiedCwd: true }, dashboard: { maxItems: 1 } },
+  config: { workspaceRoot: '/tmp/ws', projectRoots: ['/tmp/project'], maxDiscoveryDepth: 2, runtimeSelection: 'herdr', harness: { id: 'opencode', label: 'OpenCode', command: 'opencode' }, herdr: { enabled: true, bin: 'herdr', require: true }, dashboard: { maxItems: 1 } },
   configDiagnostics: []
 };
 const editorFixture = {
@@ -221,17 +227,17 @@ const editorFixture = {
       { path: 'projectRoots', label: 'Project roots', control: 'textarea', rows: 5, placeholder: '/home/you/projects\\n/home/you/other-projects', help: 'One root per line.' }
     ]
   }, {
-    title: 'Bridge control',
+    title: 'Herdr communication',
     defaultOpen: false,
     fields: [
-      { path: 'bridge.enabled', label: 'Bridge control enabled', control: 'checkbox' }
+      { path: 'herdr.enabled', label: 'Herdr enabled', control: 'checkbox' }
     ]
   }, {
-    title: 'Advanced bridge session options',
+    title: 'Legacy compatibility',
     advanced: true,
     defaultOpen: false,
     fields: [
-      { path: 'bridge.extensionOverride', label: 'Session bridge extension override', control: 'text', placeholder: 'Optional', blankAsNull: true }
+      { path: 'compatibility.readLegacyMetadata', label: 'Read legacy metadata', control: 'checkbox' }
     ]
   }]
 };
@@ -250,14 +256,14 @@ const sandbox = {
 (async () => {
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox, { filename: process.argv[1] });
-  if (!registered || registered.name !== 'hermes-pi-workspaces' || registered.componentType !== 'function') throw new Error(JSON.stringify(registered));
+  if (!registered || registered.name !== 'hermes-coding-workspaces' || registered.componentType !== 'function') throw new Error(JSON.stringify(registered));
   renderStates = [fixtureData, fixtureData.config, editorFixture, [], false, '', 'project', '/tmp/project', '/tmp/project/.pi/settings.json', { t1: 'hello prompt' }];
   stateIndex = 0;
   const tree = registered.component();
   const renderedText = textOf(tree);
-  if (!renderedText.includes('runtime tool=pi-bridge')) throw new Error(`bridge summary should describe runtime tool ${renderedText}`);
-  if (renderedText.includes('bridge.bin') || renderedText.includes('Bridge client command override') || renderedText.includes('custom-bridge') || renderedText.includes('override:')) throw new Error(`bridge binary/client override should not render ${renderedText}`);
-  for (const expected of ['abort (unavailable)', 'semantic abort unsupported', 'send (degraded)', 'follow-up (degraded)', 'steer (unavailable)', 'steer unavailable', 'requires active tmux', 'Workspace root', 'Project roots', 'Advanced settings', 'Advanced bridge session options', 'Sanitized JSON payload preview']) {
+  if (!renderedText.includes('Herdr communication')) throw new Error(`Herdr summary should render ${renderedText}`);
+  if (renderedText.includes('runtime tool=pi-bridge') || renderedText.includes('Bridge client command override') || renderedText.includes('custom-bridge') || renderedText.includes('override:') || renderedText.includes('requires active tmux')) throw new Error(`stale canonical dashboard copy should not render ${renderedText}`);
+  for (const expected of ['abort (unavailable)', 'semantic abort unsupported', 'send', 'follow-up', 'steer (unavailable)', 'steer unavailable', 'OpenCode', 'transport: herdr / live', 'Herdr target: pane-1', 'Workspace root', 'Project roots', 'Advanced settings', 'Legacy compatibility', 'Sanitized JSON payload preview']) {
     if (!renderedText.includes(expected)) throw new Error(`missing rendered text: ${expected}\n${renderedText}`);
   }
   const sectionDetails = detailsNodes(tree);
@@ -276,13 +282,13 @@ const sandbox = {
   const allButtons = buttons(tree);
   const abortButton = allButtons.find((button) => textOf(button).includes('abort (unavailable)'));
   if (!abortButton || abortButton.props.disabled !== true || abortButton.props.title !== 'semantic abort unsupported') throw new Error(`bad abort button ${JSON.stringify(abortButton)}`);
-  const followButton = allButtons.find((button) => textOf(button).includes('follow-up (degraded)'));
-  if (!followButton || followButton.props.disabled === true || followButton.props.title !== 'Degraded action') throw new Error(`bad follow-up button ${JSON.stringify(followButton)}`);
+  const followButton = allButtons.find((button) => textOf(button) === 'follow-up');
+  if (!followButton || followButton.props.disabled === true || followButton.props.title !== '') throw new Error(`bad follow-up button ${JSON.stringify(followButton)}`);
   const openButton = allButtons.find((button) => textOf(button) === 'open');
   if (!openButton || openButton.props.disabled === true) throw new Error(`bad open button ${JSON.stringify(openButton)}`);
   await openButton.props.onClick();
   await Promise.resolve();
-  const actionCall = fetchCalls.find((call) => call.url === '/api/plugins/hermes-pi-workspaces/actions/t1/open');
+  const actionCall = fetchCalls.find((call) => call.url === '/api/plugins/hermes-coding-workspaces/actions/t1/open');
   if (!actionCall) throw new Error(`missing open action call ${JSON.stringify(fetchCalls)}`);
   const body = JSON.parse(actionCall.options.body);
   if (body.scope !== 'project' || body.cwd !== '/tmp/project') throw new Error(`missing scope/cwd in action body ${JSON.stringify(body)}`);
@@ -291,7 +297,7 @@ const sandbox = {
   await saveButton.props.onClick();
   await Promise.resolve();
   await Promise.resolve();
-  const saveCall = fetchCalls.find((call) => call.url === '/api/plugins/hermes-pi-workspaces/config' && call.options && call.options.method === 'POST');
+  const saveCall = fetchCalls.find((call) => call.url === '/api/plugins/hermes-coding-workspaces/config' && call.options && call.options.method === 'POST');
   if (!saveCall) throw new Error(`missing config save call ${JSON.stringify(fetchCalls)}`);
   const saveBody = JSON.parse(saveCall.options.body);
   if (saveBody.config && saveBody.config.bridge && Object.prototype.hasOwnProperty.call(saveBody.config.bridge, 'bin')) throw new Error(`bridge.bin should never be saved from dashboard ${JSON.stringify(saveBody)}`);
@@ -306,7 +312,7 @@ const sandbox = {
     assert node_smoke.returncode == 0, node_smoke.stderr or node_smoke.stdout
     dashboard_plugin_api = load_dashboard_plugin_api()
     assert hasattr(dashboard_plugin_api, "router"), dashboard_plugin_api
-    assert dashboard_plugin_api._PACKAGE_NAME == "_hermes_pi_workspaces_dashboard_backend", dashboard_plugin_api._PACKAGE_NAME
+    assert dashboard_plugin_api._PACKAGE_NAME == "_hermes_coding_workspaces_dashboard_backend", dashboard_plugin_api._PACKAGE_NAME
     route_paths = {getattr(route, "path", None) for route in getattr(dashboard_plugin_api.router, "routes", [])}
     expected_routes = {"/status", "/workspaces", "/workspaces/{task_ref}", "/refresh", "/config", "/config/validate", "/actions/{task_ref}/{action}"}
     assert expected_routes <= route_paths, {"expected": sorted(expected_routes), "actual": sorted(str(path) for path in route_paths)}
@@ -325,12 +331,19 @@ const sandbox = {
             workspace_root = tmp / "workspaces"
 
             # Shared config resolution: user < project < dashboard < explicit, with legacy field diagnostics.
+            legacy_key_dir = tmp / "legacy-key-pi-agent"
+            os.environ["PI_CODING_AGENT_DIR"] = str(legacy_key_dir)
+            make_settings(legacy_key_dir / "settings.json", "hermes-pi-workspaces", {"workspaceRoot": str(tmp / "legacy-key-root")})
+            legacy_key_config = module.config.resolve_config({"cwd": str(tmp)})
+            assert legacy_key_config.workspaceRoot == (tmp / "legacy-key-root").resolve(), legacy_key_config.to_dict()
+            assert any(diag.get("key") == "hermes-pi-workspaces" and diag.get("compatibility") for diag in legacy_key_config.diagnostics), legacy_key_config.diagnostics
+
             pi_dir = tmp / "pi-agent"
             os.environ["PI_CODING_AGENT_DIR"] = str(pi_dir)
-            make_settings(pi_dir / "settings.json", "hermes-pi-workspaces", {"workspace_root": str(tmp / "user-root"), "timeout": 5})
+            make_settings(pi_dir / "settings.json", "hermes-coding-workspaces", {"workspace_root": str(tmp / "user-root"), "timeout": 5})
             project = tmp / "project"
             project.mkdir()
-            make_settings(project / ".pi" / "settings.json", "hermes-pi-workspaces", {"workspaceRoot": str(tmp / "project-root"), "projectRoots": [str(tmp)]})
+            make_settings(project / ".pi" / "settings.json", "hermes-coding-workspaces", {"workspaceRoot": str(tmp / "project-root"), "projectRoots": [str(tmp)]})
             resolved = module.config.resolve_config({"cwd": str(project), "dashboard_settings": {"workspaceRoot": str(tmp / "dashboard-root")}, "workspaceRoot": str(workspace_root)})
             assert resolved.workspaceRoot == workspace_root.resolve(), resolved.to_dict()
             assert any(diag.get("compatibility") for diag in resolved.diagnostics), resolved.diagnostics
@@ -338,7 +351,7 @@ const sandbox = {
             os.environ["PI_CODING_AGENT_DIR"] = str(precedence_dir)
             precedence_settings = {
                 "hermesPiWorkspaces": {"workspaceRoot": str(tmp / "top-level-root"), "dashboard": {"maxItems": 3, "refreshRuntime": False}},
-                "vstack": {"extensionManager": {"config": {"hermes-pi-workspaces": {"workspaceRoot": str(tmp / "canonical-root"), "workspace_root": str(tmp / "alias-root"), "dashboard": {"maxItems": 13}, "workspaceDashboardMaxItems": 7}}}},
+                "vstack": {"extensionManager": {"config": {"hermes-coding-workspaces": {"workspaceRoot": str(tmp / "canonical-root"), "workspace_root": str(tmp / "alias-root"), "dashboard": {"maxItems": 13}, "workspaceDashboardMaxItems": 7}}}},
             }
             (precedence_dir / "settings.json").parent.mkdir(parents=True, exist_ok=True)
             (precedence_dir / "settings.json").write_text(json.dumps(precedence_settings), encoding="utf8")
@@ -403,44 +416,63 @@ const sandbox = {
             original_run = module.workspace_manager.run
             original_which = module.workspace_manager.shutil.which
             original_config_which = module.config.shutil.which
-            original_bridge_run = module.transports.subprocess.run
-            expected_bridge_cwd = str(deterministic_workspace_root / "deterministic-case" / "case-repo")
-            tmux_calls = []
-            bridge_calls = []
+            original_herdr_which = module.herdr_client.shutil.which
+            original_herdr_run = module.herdr_client.subprocess.run
+            herdr_calls = []
             launch_events = []
             try:
-                tmux_session_exists = {"value": False}
-
                 def fake_which(binary):
-                    if binary in {"tmux", "pi", "pi-bridge"}:
+                    if binary in {"herdr", "pi", "codex"}:
                         return f"/fake/bin/{binary}"
                     return original_which(binary)
 
                 def fake_run(command, cwd=None, timeout=120, allow_failure=False):
-                    if command and command[0] == "tmux":
-                        tmux_calls.append(command)
-                        launch_events.append(("tmux", command))
-                        if command[1] == "has-session":
-                            return subprocess.CompletedProcess(command, 0 if tmux_session_exists["value"] else 1, "", "" if tmux_session_exists["value"] else "missing")
-                        if command[1] == "new-session":
-                            tmux_session_exists["value"] = True
-                        return subprocess.CompletedProcess(command, 0, "", "")
                     return original_run(command, cwd=cwd, timeout=timeout, allow_failure=allow_failure)
 
-                def fake_bridge_run(command, **kwargs):
-                    if command and str(command[0]).endswith("pi-bridge"):
-                        bridge_calls.append({"command": command, "input": kwargs.get("input")})
-                        launch_events.append(("bridge", command))
-                        if command[1] == "list":
-                            return subprocess.CompletedProcess(command, 0, json.dumps([{"pid": 4242, "cwd": expected_bridge_cwd, "alive": True, "socketExists": True, "stale": False, "updatedAt": "2026-01-01T00:00:00Z"}]), "")
-                        if command[1] == "request":
-                            return subprocess.CompletedProcess(command, 0, "corr-inline", "")
-                    return original_bridge_run(command, **kwargs)
+                def fake_herdr_run(command, **kwargs):
+                    if command and str(command[0]).endswith("herdr"):
+                        herdr_calls.append({"command": command, "cwd": kwargs.get("cwd")})
+                        launch_events.append(("herdr", command))
+                        prior = [call["command"] for call in herdr_calls[:-1]]
+                        workspace_exists = any(call[1:3] == ["workspace", "create"] for call in prior)
+                        tab_exists = any(call[1:3] == ["tab", "create"] for call in prior)
+                        agent_started = any(call[1:3] == ["agent", "start"] for call in prior)
+                        if command[1:3] == ["workspace", "list"]:
+                            workspaces = [{"workspace_id": "workspace-det", "label": "pepito-deterministic-case"}] if workspace_exists else []
+                            return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"workspaces": workspaces}}), "")
+                        if command[1:3] == ["workspace", "get"]:
+                            return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"workspace": {"workspace_id": command[3], "label": "pepito-deterministic-case"}}}), "")
+                        if command[1:3] == ["workspace", "create"]:
+                            return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"workspace": {"workspace_id": "workspace-det"}, "root_tab": {"tab_id": "tab-det", "workspace_id": "workspace-det"}, "root_pane": {"pane_id": "root-pane", "tab_id": "tab-det", "workspace_id": "workspace-det", "cwd": str(deterministic_workspace_root / "deterministic-case" / "case-repo")}}}), "")
+                        if command[1:3] == ["tab", "list"]:
+                            tabs = [{"tab_id": "tab-det", "workspace_id": "workspace-det", "label": "pi"}] if tab_exists else []
+                            return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"tabs": tabs}}), "")
+                        if command[1:3] == ["tab", "get"]:
+                            return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"tab": {"tab_id": command[3], "workspace_id": "workspace-det", "label": "pi"}}}), "")
+                        if command[1:3] == ["tab", "create"]:
+                            return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"tab": {"tab_id": "tab-det"}, "root_pane": {"pane_id": "root-pane"}}}), "")
+                        if command[1:3] == ["pane", "list"]:
+                            panes = [{"pane_id": "pane-det", "tab_id": "tab-det", "workspace_id": "workspace-det", "agent_status": "idle", "cwd": str(deterministic_workspace_root / "deterministic-case" / "case-repo")}] if agent_started else []
+                            return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"panes": panes}}), "")
+                        if command[1:3] == ["pane", "get"]:
+                            if agent_started:
+                                return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"pane": {"pane_id": command[3], "tab_id": "tab-det", "workspace_id": "workspace-det", "agent_status": "idle", "cwd": str(deterministic_workspace_root / "deterministic-case" / "case-repo")}}}), "")
+                            return subprocess.CompletedProcess(command, 1, "", "not found")
+                        if command[1:3] == ["agent", "start"]:
+                            return subprocess.CompletedProcess(command, 0, json.dumps({"result": {"pane": {"pane_id": "pane-det", "tab_id": "tab-det", "workspace_id": "workspace-det"}, "agent": {"name": command[3]}}}), "")
+                        if command[1:3] == ["pane", "send-text"]:
+                            return subprocess.CompletedProcess(command, 0, "", "")
+                        if command[1:3] == ["pane", "send-keys"]:
+                            return subprocess.CompletedProcess(command, 0, "corr-herdr", "")
+                        if command[1:3] == ["pane", "send-text"]:
+                            return subprocess.CompletedProcess(command, 0, "", "")
+                    return original_herdr_run(command, **kwargs)
 
                 module.workspace_manager.shutil.which = fake_which
                 module.config.shutil.which = fake_which
+                module.herdr_client.shutil.which = fake_which
                 module.workspace_manager.run = fake_run
-                module.transports.subprocess.run = fake_bridge_run
+                module.herdr_client.subprocess.run = fake_herdr_run
                 deterministic_create = json.loads(
                     handlers["pi_workspace_create"](
                         {
@@ -449,7 +481,7 @@ const sandbox = {
                             "projectRoots": [str(discovery_root)],
                             "workspaceRoot": str(deterministic_workspace_root),
                             "maxDiscoveryDepth": 2,
-                            "runtimeSelection": "tmux",
+                            "runtimeSelection": "herdr",
                             "prompt": "deterministic launch",
                         }
                     )
@@ -462,7 +494,7 @@ const sandbox = {
                             "projectRoots": [str(discovery_root)],
                             "workspaceRoot": str(deterministic_workspace_root),
                             "maxDiscoveryDepth": 2,
-                            "runtimeSelection": "tmux",
+                            "runtimeSelection": "herdr",
                             "prompt": "deterministic reuse",
                         }
                     )
@@ -477,39 +509,105 @@ const sandbox = {
                         }
                     )
                 )
+                deterministic_state = json.loads(handlers["pi_workspace_state"]({"taskRef": "deterministic-case", "workspaceRoot": str(deterministic_workspace_root)}))
+                deterministic_dashboard = json.loads(handlers["pi_workspace_dashboard_list"]({"workspaceRoot": str(deterministic_workspace_root)}))
             finally:
                 module.workspace_manager.run = original_run
                 module.workspace_manager.shutil.which = original_which
                 module.config.shutil.which = original_config_which
-                module.transports.subprocess.run = original_bridge_run
+                module.herdr_client.shutil.which = original_herdr_which
+                module.herdr_client.subprocess.run = original_herdr_run
             assert deterministic_create["success"] is True, deterministic_create
             assert deterministic_create["data"]["projectResolution"]["match"] == "key", deterministic_create
             assert deterministic_create["data"]["repos"][0]["sourceRealpath"] == str(case_repo.resolve()), deterministic_create
-            assert deterministic_create["data"]["tmux"]["enabled"] is True and deterministic_create["data"]["tmux"]["launchPi"] is True, deterministic_create
-            assert deterministic_create["data"]["tmux"]["launch"]["status"] == "launched", deterministic_create
-            assert any(call[:2] == ["tmux", "new-session"] and call[-1] == "exec pi" for call in tmux_calls), tmux_calls
-            assert not any(call[1] == "send-keys" for call in tmux_calls), tmux_calls
+            assert deterministic_create["data"]["herdr"]["available"] is True, deterministic_create
+            assert deterministic_create["data"]["herdr"]["paneId"] == "pane-det", deterministic_create
+            assert deterministic_create["data"]["harness"]["id"] == "pi", deterministic_create
+            assert deterministic_create["data"]["herdr"]["launch"]["agentName"] == "deterministic-case-pi", deterministic_create
+            assert sum(1 for call in herdr_calls if call["command"][1:3] == ["workspace", "create"]) == 1, herdr_calls
+            assert sum(1 for call in herdr_calls if call["command"][1:3] == ["tab", "create"]) == 0, herdr_calls
+            assert not any(call["command"][1:3] == ["pane", "split"] for call in herdr_calls), herdr_calls
+            agent_start_calls = [call for call in herdr_calls if call["command"][1:3] == ["agent", "start"]]
+            assert len(agent_start_calls) == 1 and "--tab" in agent_start_calls[0]["command"] and agent_start_calls[0]["command"][agent_start_calls[0]["command"].index("--tab") + 1] == "tab-det", herdr_calls
+            assert agent_start_calls[0]["command"][3] == "deterministic-case-pi", herdr_calls
+            assert agent_start_calls[0]["command"][-3:] == ["--", "pi", "deterministic launch"], herdr_calls
             assert deterministic_reuse["success"] is True and deterministic_reuse["data"].get("reused") is True, deterministic_reuse
-            assert deterministic_reuse["data"]["tmux"]["launch"]["status"] == "reused", deterministic_reuse
             assert deterministic_open["success"] is True and deterministic_open["data"]["action"] == "open", deterministic_open
-            assert [call["command"][1] for call in bridge_calls] == ["list", "request", "list", "request", "list", "request"], bridge_calls
-            request_payloads = [json.loads(call["input"]) for call in bridge_calls if call["command"][1] == "request"]
-            assert all(call["command"] == ["/fake/bin/pi-bridge", "request", "--pid", "4242", "-"] for call in bridge_calls if call["command"][1] == "request"), bridge_calls
-            assert request_payloads == [
-                {"type": "prompt", "message": "deterministic launch", "deliverAs": "auto"},
-                {"type": "prompt", "message": "deterministic reuse", "deliverAs": "auto"},
-                {"type": "prompt", "message": "deterministic open", "deliverAs": "auto"},
-            ], request_payloads
-            assert "--prompt-file" not in bridge_calls[-1]["command"], bridge_calls
-            assert launch_events.index(next(event for event in launch_events if event[0] == "bridge" and event[1][1] == "list")) > launch_events.index(next(event for event in launch_events if event[0] == "tmux" and event[1][1] == "new-session")), launch_events
-            assert deterministic_create["data"]["tmux"]["prompts"][-1]["deliveryMethod"] == "bridge", deterministic_create
-            assert deterministic_reuse["data"]["tmux"]["prompts"][-1]["deliveryMethod"] == "bridge", deterministic_reuse
+            assert deterministic_state["success"] is True and deterministic_dashboard["success"] is True, (deterministic_state, deterministic_dashboard)
+            pane_send_text_calls = [call for call in herdr_calls if call["command"][1:3] == ["pane", "send-text"]]
+            pane_send_keys_calls = [call for call in herdr_calls if call["command"][1:3] == ["pane", "send-keys"]]
+            assert [call["command"][-1] for call in pane_send_text_calls] == ["deterministic reuse", "deterministic open"], herdr_calls
+            assert [call["command"][-1] for call in pane_send_keys_calls] == ["Return", "Return"], herdr_calls
+            assert all(call["command"][3] == "pane-det" for call in pane_send_text_calls + pane_send_keys_calls), herdr_calls
+            assert deterministic_create["data"]["tmux"]["prompts"][-1]["deliveryMethod"] == "argv", deterministic_create
+            assert deterministic_reuse["data"]["tmux"]["prompts"][-1]["deliveryMethod"] == "herdr", deterministic_reuse
             assert "promptText" in deterministic_create["data"]["tmux"]["prompts"][-1] and "promptArtifact" not in deterministic_create["data"]["tmux"]["prompts"][-1], deterministic_create
             assert "promptArtifact" not in deterministic_reuse["data"]["tmux"]["prompts"][-1], deterministic_reuse
             assert not (deterministic_workspace_root / "deterministic-case" / ".pepito" / "prompts").exists(), deterministic_create
-            print("default_tmux_pi_bridge_prompt: ok")
-            print("reuse_tmux_pi_bridge_prompt: ok")
-            print("open_tmux_pi_bridge_prompt: ok")
+            print("default_herdr_harness_prompt: ok")
+            print("reuse_herdr_harness_prompt: ok")
+            print("open_herdr_harness_prompt: ok")
+
+            previous_harness_dir = os.environ["PI_CODING_AGENT_DIR"]
+            harness_settings_dir = tmp / "harness-settings"
+            os.environ["PI_CODING_AGENT_DIR"] = str(harness_settings_dir)
+            make_settings(harness_settings_dir / "settings.json", "hermes-coding-workspaces", {"workspaceRoot": str(tmp / "harness-user-root"), "harness": {"id": "codex"}})
+            default_harness_repo = make_repo(tmp / "default-harness-root", name="default-harness", project_name="default-harness", project_key="default-harness")
+            project_harness_repo = make_repo(tmp / "project-harness-root", name="project-harness", project_name="project-harness", project_key="project-harness", runtime_harness="pi")
+            default_harness = json.loads(
+                handlers["pi_workspace_create"](
+                    {
+                        "taskRef": "default-harness-case",
+                        "repos": [str(default_harness_repo)],
+                        "workspaceRoot": str(tmp / "harness-workspaces"),
+                        "runtimeSelection": "herdr",
+                        "prompt": "default harness",
+                    }
+                )
+            )
+            project_harness = json.loads(
+                handlers["pi_workspace_create"](
+                    {
+                        "taskRef": "project-harness-case",
+                        "repos": [str(project_harness_repo)],
+                        "workspaceRoot": str(tmp / "harness-workspaces"),
+                        "runtimeSelection": "herdr",
+                        "prompt": "project harness",
+                    }
+                )
+            )
+            os.environ["PI_CODING_AGENT_DIR"] = previous_harness_dir
+            assert default_harness["success"] is True, default_harness
+            assert default_harness["data"]["harness"]["id"] == "codex", default_harness
+            assert project_harness["success"] is True, project_harness
+            assert project_harness["data"]["harness"]["id"] == "pi", project_harness
+            assert default_harness["data"]["herdr"]["launch"]["agentName"] == "default-harness-codex", default_harness
+            assert project_harness["data"]["herdr"]["launch"]["agentName"] == "project-harness-pi", project_harness
+            assert default_harness["data"]["herdr"]["launch"]["commands"]["agent"][3] == "default-harness-codex", default_harness
+            assert project_harness["data"]["herdr"]["launch"]["commands"]["agent"][3] == "project-harness-pi", project_harness
+            assert default_harness["data"]["herdr"]["launch"]["commands"]["agent"][-2:] == ["--", "codex"], default_harness
+            assert project_harness["data"]["herdr"]["launch"]["commands"]["agent"][-3:] == ["--", "pi", "project harness"], project_harness
+
+            saved_missing_which = module.herdr_client.shutil.which
+            try:
+                module.herdr_client.shutil.which = lambda name: None if name == "herdr" else f"/fake/bin/{name}" if name == "pi" else saved_missing_which(name)
+                herdr_missing = json.loads(
+                    handlers["pi_workspace_create"](
+                        {
+                            "taskRef": "herdr-missing",
+                            "repos": [str(case_repo)],
+                            "workspaceRoot": str(tmp / "herdr-missing-workspaces"),
+                            "runtimeSelection": "herdr",
+                            "prompt": "no fallback",
+                        }
+                    )
+                )
+            finally:
+                module.herdr_client.shutil.which = saved_missing_which
+            assert herdr_missing["success"] is True, herdr_missing
+            assert herdr_missing["data"]["herdr"]["available"] is False, herdr_missing
+            assert "Herdr CLI not found" in "; ".join(herdr_missing["data"]["herdr"]["launch"]["diagnostics"]), herdr_missing
+            assert herdr_missing["data"]["tmux"].get("runtime") == "herdr", herdr_missing
             fallback_create = json.loads(handlers["pi_workspace_create"]({"taskRef": "deterministic-name", "projectKey": "friendly-name", "projectRoots": [str(discovery_root)], "workspaceRoot": str(tmp / "fallback-workspaces"), "maxDiscoveryDepth": 2, "dryRun": True, "tmux": False, "launch_pi": False}))
             assert fallback_create["success"] is True and fallback_create["data"]["projectResolution"]["match"] == "project-name-fallback", fallback_create
             ambiguous_create = json.loads(handlers["pi_workspace_create"]({"taskRef": "deterministic-ambiguous", "projectKey": "shared-name", "projectRoots": [str(discovery_root)], "workspaceRoot": str(tmp / "ambiguous-workspaces"), "maxDiscoveryDepth": 2, "dryRun": True}))
@@ -518,6 +616,10 @@ const sandbox = {
             valid_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"workspaceRoot": str(workspace_root), "projectRoots": [str(tmp)], "maxDiscoveryDepth": 3, "bridge": {"enabled": False}}}))
             assert valid_config["success"] is True and valid_config["data"]["valid"] is True and valid_config["data"]["scope"] == "user" and "settingsPath" in valid_config["data"], valid_config
             assert "diagnostics" not in valid_config["data"]["config"], valid_config
+            custom_harness_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"harness": {"id": "noop", "command": "/bin/echo noop"}, "herdr": {"bin": "herdr", "split": "right"}}}))
+            assert custom_harness_config["success"] is True and custom_harness_config["data"]["config"]["harness"]["id"] == "noop", custom_harness_config
+            unknown_harness_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"harness": "missing-harness"}}))
+            assert unknown_harness_config["success"] is False and "unknown harness" in unknown_harness_config["error"], unknown_harness_config
             invalid_config = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"workspaceRoot": str(workspace_root), "projectRoots": [str(tmp / "missing")]}}))
             assert invalid_config["success"] is False and invalid_config["data"]["valid"] is False, invalid_config
             numeric_invalid = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"maxDiscoveryDepth": -1}}))
@@ -600,7 +702,7 @@ const sandbox = {
             )
             assert saved_config["success"] is True, saved_config
             saved_doc = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))
-            saved_plugin = saved_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]
+            saved_plugin = saved_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]
             assert saved_doc["topLevelKeep"] == {"ok": True}, saved_doc
             assert saved_doc["vstack"]["extensionManager"]["config"]["unrelated-plugin"] == {"keep": True}, saved_doc
             assert saved_plugin["workspaceRoot"] == str(workspace_root.resolve()), saved_plugin
@@ -615,7 +717,7 @@ const sandbox = {
                 "vstack": {
                     "extensionManager": {
                         "config": {
-                            "hermes-pi-workspaces": {"bridge": {"bin": "pi-bridge", "enabled": True, "extensionOverride": "session-test"}, "workspaceBridgeBin": "canonical-alias"},
+                            "hermes-coding-workspaces": {"bridge": {"bin": "pi-bridge", "enabled": True, "extensionOverride": "session-test"}, "workspaceBridgeBin": "canonical-alias"},
                         }
                     }
                 },
@@ -631,11 +733,11 @@ const sandbox = {
                 plugin_config = default_bridge_doc["vstack"]["extensionManager"]["config"].get(config_key, {})
                 assert "bin" not in plugin_config.get("bridge", {}), (config_key, default_bridge_doc)
                 assert "workspaceBridgeBin" not in plugin_config, (config_key, default_bridge_doc)
-            assert default_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]["bridge"]["extensionOverride"] == "session-test", default_bridge_doc
+            assert default_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]["bridge"]["extensionOverride"] == "session-test", default_bridge_doc
             custom_bridge_ignored = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"bin": "custom-bridge"}}}))
             assert custom_bridge_ignored["success"] is True, custom_bridge_ignored
             custom_bridge_doc = json.loads(default_bridge_settings.read_text(encoding="utf8"))
-            assert "bin" not in custom_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"].get("bridge", {}), custom_bridge_doc
+            assert "bin" not in custom_bridge_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"].get("bridge", {}), custom_bridge_doc
             os.environ["PI_CODING_AGENT_DIR"] = str(pi_dir)
             pi_command_alias = json.loads(handlers["pi_workspace_config_validate"]({"scope": "user", "config": {"piCommand": "pi-dev"}}))
             assert pi_command_alias["success"] is True and pi_command_alias["data"]["config"]["piBin"] == "pi-dev", pi_command_alias
@@ -653,14 +755,15 @@ const sandbox = {
             editor_fields = [field for section in editor.get("sections", []) for field in section.get("fields", [])]
             assert editor.get("defaults") and any(field.get("path") == "projectRoots" and field.get("control") == "textarea" for field in editor_fields), editor
             pi_field = next((field for field in editor_fields if field.get("path") == "piBin"), None)
-            bridge_section = next((section for section in editor.get("sections", []) if section.get("title") == "Bridge control"), {})
-            advanced_bridge_section = next((section for section in editor.get("sections", []) if section.get("title") == "Advanced bridge session options"), {})
-            assert pi_field and pi_field.get("label") == "Pi command" and "not pi-bridge" in pi_field.get("help", ""), pi_field
+            herdr_section = next((section for section in editor.get("sections", []) if section.get("title") == "Herdr communication"), {})
+            legacy_section = next((section for section in editor.get("sections", []) if section.get("title") == "Legacy compatibility"), {})
+            assert pi_field and pi_field.get("label") == "Legacy Pi command alias" and "Compatibility input" in pi_field.get("help", ""), pi_field
+            assert herdr_section and legacy_section and legacy_section.get("advanced") is True, editor
             assert not any(field.get("path") == "bridge.bin" for field in editor_fields), editor_fields
-            assert bridge_section.get("defaultOpen") is False, bridge_section
-            assert advanced_bridge_section.get("advanced") is True and advanced_bridge_section.get("defaultOpen") is False, advanced_bridge_section
-            extension_field = next((field for field in editor_fields if field.get("path") == "bridge.extensionOverride"), None)
-            assert extension_field and extension_field.get("blankAsNull") is True and "omitWhenBlank" not in extension_field, extension_field
+            herdr_bin_field = next((field for field in editor_fields if field.get("path") == "herdr.bin"), None)
+            harness_field = next((field for field in editor_fields if field.get("path") == "harness.id"), None)
+            assert herdr_bin_field and herdr_bin_field.get("label") == "Herdr command", herdr_bin_field
+            assert harness_field and any(option.get("value") == "opencode" for option in harness_field.get("options", [])), harness_field
             roundtrip_config = json.loads(json.dumps(effective_config["data"]["config"]))
             roundtrip_config["diagnostics"] = [{"message": "read-only response metadata"}]
             roundtrip_config["configDiagnostics"] = [{"message": "dashboard-only response metadata"}]
@@ -669,17 +772,17 @@ const sandbox = {
             roundtrip_saved = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": roundtrip_config}))
             assert roundtrip_saved["success"] is True, roundtrip_saved
             saved_doc = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))
-            saved_plugin = saved_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]
+            saved_plugin = saved_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]
             assert "diagnostics" not in saved_plugin and "configDiagnostics" not in saved_plugin, saved_plugin
             override_set = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"extensionOverride": "ext-a"}}}))
             assert override_set["success"] is True, override_set
-            assert json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]["bridge"]["extensionOverride"] == "ext-a"
+            assert json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]["bridge"]["extensionOverride"] == "ext-a"
             override_cleared = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"bridge": {"extensionOverride": None}}}))
             assert override_cleared["success"] is True and override_cleared["data"]["config"]["bridge"]["extensionOverride"] is None, override_cleared
-            cleared_plugin = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]
+            cleared_plugin = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]
             assert cleared_plugin["bridge"]["extensionOverride"] is None, cleared_plugin
             alias_nested_doc = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))
-            alias_nested_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"] = {
+            alias_nested_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"] = {
                 "workspaceDashboardEnabled": False,
                 "workspaceDashboardMaxItems": 13,
                 "allow_tmux_fallback": True,
@@ -695,7 +798,7 @@ const sandbox = {
             invalid_persist_dir = tmp / "invalid-persist"
             invalid_persist_dir.mkdir()
             invalid_persist = invalid_persist_dir / "settings.json"
-            invalid_persist.write_text(json.dumps({"vstack": {"extensionManager": {"config": {"hermes-pi-workspaces": {"dashboard": "bad", "bridge": [], "fallback": "bad"}}}}}), encoding="utf8")
+            invalid_persist.write_text(json.dumps({"vstack": {"extensionManager": {"config": {"hermes-coding-workspaces": {"dashboard": "bad", "bridge": [], "fallback": "bad"}}}}}), encoding="utf8")
             os.environ["PI_CODING_AGENT_DIR"] = str(invalid_persist_dir)
             invalid_persist_config = module.config.resolve_config({"workspaceRoot": str(workspace_root)})
             assert any("dashboard must be an object" in str(diag.get("message")) for diag in invalid_persist_config.diagnostics), invalid_persist_config.diagnostics
@@ -705,7 +808,7 @@ const sandbox = {
             partial_user = json.loads(handlers["pi_workspace_config_set"]({"scope": "user", "config": {"dashboard": {"maxItems": 11}}}))
             assert partial_user["success"] is True, partial_user
             partial_user_doc = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))
-            partial_user_plugin = partial_user_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]
+            partial_user_plugin = partial_user_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]
             assert partial_user_doc["topLevelKeep"] == {"ok": True}, partial_user_doc
             assert partial_user_doc["vstack"]["extensionManager"]["config"]["unrelated-plugin"] == {"keep": True}, partial_user_doc
             assert partial_user_plugin["workspaceRoot"] == str(workspace_root.resolve()), partial_user_plugin
@@ -713,14 +816,14 @@ const sandbox = {
             assert "bin" not in partial_user_plugin.get("bridge", {}), partial_user_plugin
             assert partial_user_plugin["dashboard"]["maxItems"] == 11, partial_user_plugin
             missing_roots_doc = partial_user_doc
-            missing_roots_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]["projectRoots"] = [str(tmp / "missing-root")]
+            missing_roots_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]["projectRoots"] = [str(tmp / "missing-root")]
             (pi_dir / "settings.json").write_text(json.dumps(missing_roots_doc), encoding="utf8")
             repair_get = json.loads(handlers["pi_workspace_config_get"]({"scope": "user", "cwd": str(tmp)}))
             assert repair_get["success"] is True and any("project root does not exist" in str(diag.get("message")) for diag in repair_get["data"]["diagnostics"]), repair_get
             repair_list = json.loads(handlers["pi_workspace_list"]({"workspaceRoot": str(workspace_root), "cwd": str(tmp)}))
             assert repair_list["success"] is True, repair_list
             assert any("project root does not exist" in str(diag.get("message")) for diag in repair_list["data"]["configDiagnostics"]), repair_list
-            partial_user_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]["projectRoots"] = [str(tmp.resolve())]
+            partial_user_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]["projectRoots"] = [str(tmp.resolve())]
             (pi_dir / "settings.json").write_text(json.dumps(partial_user_doc), encoding="utf8")
             project_doc_before = json.loads((project / ".pi" / "settings.json").read_text(encoding="utf8"))
             project_doc_before.setdefault("vstack", {}).setdefault("extensionManager", {}).setdefault("config", {})["project-unrelated"] = {"keep": "project"}
@@ -731,7 +834,7 @@ const sandbox = {
             project_partial_saved = json.loads(handlers["pi_workspace_config_set"]({"scope": "project", "cwd": str(project), "config": {"bridge": {"enabled": False}}}))
             assert project_partial_saved["success"] is True, project_partial_saved
             project_doc = json.loads((project / ".pi" / "settings.json").read_text(encoding="utf8"))
-            project_plugin = project_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]
+            project_plugin = project_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]
             assert project_doc["projectTopKeep"] is True and project_doc["vstack"]["extensionManager"]["config"]["project-unrelated"] == {"keep": "project"}, project_doc
             assert project_plugin["maxDiscoveryDepth"] == 2, project_doc
             assert project_plugin["workspaceRoot"] == str(workspace_root.resolve()), project_doc
@@ -801,35 +904,29 @@ const sandbox = {
             legacy_state_alias = json.loads(handlers["pi_workspace_state"]({"task_id": "t_native001", "workspaceRoot": str(workspace_root)}))
             assert legacy_state_alias["success"] is True, legacy_state_alias
 
-            fake_bridge = make_fake_bridge(pi_dir)
-            os.environ["PI_FAKE_BRIDGE_CWD"] = str(worktree.resolve())
-            saved_follow_which = module.config.shutil.which
-            try:
-                module.config.shutil.which = lambda name: str(fake_bridge) if name == "pi-bridge" else saved_follow_which(name)
-                follow = json.loads(
-                    handlers["pi_workspace_follow_up"](
-                        {
-                            "taskRef": "t_native001",
-                            "workspaceRoot": str(workspace_root),
-                            "prompt": "next",
-                            "bridge": {"enabled": True},
-                        }
-                    )
+            follow = json.loads(
+                handlers["pi_workspace_follow_up"](
+                    {
+                        "taskRef": "t_native001",
+                        "workspaceRoot": str(workspace_root),
+                        "prompt": "next",
+                        "bridge": {"enabled": True},
+                    }
                 )
-            finally:
-                module.config.shutil.which = saved_follow_which
-            assert follow["success"] is True, follow
-            assert follow["data"]["prompt"]["deliveryMethod"] == "bridge", follow
-            assert follow["data"]["prompt"].get("correlationId") == "corr-test-1", follow
+            )
+            assert follow["success"] is False, follow
+            assert follow["data"]["prompt"]["deliveryMethod"] == "herdr", follow
+            assert follow["data"]["prompt"]["deliveryState"] == "unavailable", follow
+            assert "Herdr send target" in "; ".join(follow["data"].get("diagnostics", [])), follow
 
             manual = json.loads(
                 handlers["pi_workspace_send"](
                     {"taskRef": "t_native001", "workspaceRoot": str(workspace_root), "prompt": "manual", "bridge": {"enabled": False}, "fallback": {"enabled": False}}
                 )
             )
-            assert manual["success"] is True, manual
-            assert manual["data"]["prompt"]["deliveryState"] == "manual-action-required", manual
-            assert manual["data"]["prompt"]["deliveryMethod"] == "manual", manual
+            assert manual["success"] is False, manual
+            assert manual["data"]["prompt"]["deliveryState"] == "unavailable", manual
+            assert manual["data"]["prompt"]["deliveryMethod"] == "herdr", manual
 
             abort = json.loads(handlers["pi_workspace_abort"]({"taskRef": "t_native001", "workspaceRoot": str(workspace_root)}))
             assert abort["success"] is False, abort
@@ -866,13 +963,13 @@ const sandbox = {
             assert detail_config["data"]["config"]["fallback"]["requireVerifiedCwd"] is True, detail_config
             assert detail_config["data"]["config"]["dashboard"]["maxItems"] == 5, detail_config
             user_wrong_doc = json.loads((pi_dir / "settings.json").read_text(encoding="utf8"))
-            user_wrong_doc["vstack"]["extensionManager"]["config"]["hermes-pi-workspaces"]["workspaceRoot"] = str(tmp / "wrong-user-root")
+            user_wrong_doc["vstack"]["extensionManager"]["config"]["hermes-coding-workspaces"]["workspaceRoot"] = str(tmp / "wrong-user-root")
             (pi_dir / "settings.json").write_text(json.dumps(user_wrong_doc), encoding="utf8")
             route_status = dashboard_plugin_api._dashboard_list({"cwd": str(project), "scope": "project"})
             assert route_status["success"] is True and route_status["data"]["config"]["workspaceRoot"] == str(workspace_root.resolve()), route_status
             assert any(item["taskRef"] == "t_native001" for item in route_status["data"]["items"]), route_status
-            route_action = dashboard_plugin_api._dashboard_action("t_native001", "open", {"cwd": str(project), "scope": "project"})
-            assert route_action["success"] is True and any(str((workspace_root / "t_native001").resolve()) in cmd for cmd in route_action["data"].get("fallbackCommands", [])), route_action
+            route_action = dashboard_plugin_api._dashboard_action("t_native001", "open", {"cwd": str(project), "scope": "project", "launchHarnessDefault": False, "tmuxEnabled": False})
+            assert route_action["success"] is True and route_action["data"]["action"] == "open", route_action
             route_detail = dashboard_plugin_api._dashboard_detail("t_native001", {"cwd": str(project), "scope": "project"})
             assert route_detail["success"] is True and route_detail["data"]["item"]["taskRef"] == "t_native001", route_detail
             route_config = dashboard_plugin_api._config_get({"cwd": str(project), "scope": "project"})
@@ -1062,9 +1159,9 @@ const sandbox = {
             outcome = module.transports.TmuxFallbackTransport(mismatch_config).send({"taskRef": "x", "taskWorkspacePath": str(tmp), "tmux": {"sessionName": "fake"}}, str(metadata), "send", snapshot={"tmux": {"cwdStatus": "mismatch"}})
             assert outcome.status == "unavailable" and "requires verified cwd" in " ".join(outcome.diagnostics), outcome
             unknown_caps = module.controls.capabilities_for_snapshot({"workspaceState": "ready", "sessionState": "inactive", "taskState": "unknown", "metadata": {"taskRef": "x"}, "bridge": {"status": "unknown"}, "tmux": {"cwdStatus": "unknown"}}, {"fallback": {"allowTmuxSendKeys": False}})
-            assert unknown_caps["actions"]["send"]["transport"] == "manual" and unknown_caps["actions"]["send"]["degraded"] is True, unknown_caps
-            active_task_state = module.runtime_state.task_state_from_evidence({}, "active", {"status": "live"}, [], None)
-            assert active_task_state[0] == "running" and "live Pi session detected" in active_task_state[1] and "terminal result" not in active_task_state[1], active_task_state
+            assert unknown_caps["actions"]["send"]["transport"] == "herdr" and unknown_caps["actions"]["send"]["available"] is False, unknown_caps
+            active_task_state = module.runtime_state.task_state_from_evidence({}, "active", {"status": "live"}, [], None, {"status": "live", "harness": {"label": "OpenCode"}})
+            assert active_task_state[0] == "running" and "Herdr harness session is active" in active_task_state[1] and "terminal result" not in active_task_state[1], active_task_state
 
             saved_config_which = module.config.shutil.which
             saved_runtime_bridge_resolver = module.runtime_state.resolve_bridge_client
@@ -1157,33 +1254,54 @@ const sandbox = {
                 module.workspace_manager.run = saved_wm_run
                 module.workspace_manager.shutil.which = saved_wm_which
 
-            saved_wm_run = module.workspace_manager.run
             saved_wm_which = module.workspace_manager.shutil.which
+            saved_herdr_which = module.herdr_client.shutil.which
+            saved_herdr_run = module.herdr_client.subprocess.run
             herdr_calls = []
             try:
-                module.workspace_manager.shutil.which = lambda name: "/usr/bin/pi" if name == "pi" else saved_wm_which(name)
+                def fake_which(name):
+                    if name in {"pi", "herdr", "codex", "opencode"}:
+                        return f"/usr/bin/{name}"
+                    return saved_wm_which(name)
 
-                def fake_herdr_run(command, cwd=None, timeout=120, allow_failure=False):
+                def fake_herdr_run(command, **kwargs):
                     herdr_calls.append(command)
-                    if command[:3] == ["herdr", "workspace", "create"]:
-                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:workspace:create", "result": {"workspace": {"workspace_id": "w1"}, "root_pane": {"pane_id": "w1:p1", "tab_id": "w1:t1"}}}), "")
-                    if command[:3] == ["herdr", "tab", "create"]:
+                    prior = herdr_calls[:-1]
+                    workspace_exists = any(call[1:3] == ["workspace", "create"] for call in prior)
+                    tab_exists = any(call[1:3] == ["tab", "create"] for call in prior)
+                    if command[1:3] == ["workspace", "list"]:
+                        workspaces = [{"workspace_id": "w1", "label": "pepito-herdr-ok"}] if workspace_exists else []
+                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:workspace:list", "result": {"workspaces": workspaces}}), "")
+                    if command[1:3] == ["workspace", "create"]:
+                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:workspace:create", "result": {"workspace": {"workspace_id": "w1"}, "root_pane": {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "cwd": str(tmp)}}}), "")
+                    if command[1:3] == ["tab", "list"]:
+                        tabs = [{"tab_id": "w1:t2", "workspace_id": "w1", "label": "pi"}] if tab_exists else []
+                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:tab:list", "result": {"tabs": tabs}}), "")
+                    if command[1:3] == ["tab", "create"]:
                         return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:tab:create", "result": {"tab": {"tab_id": "w1:t2"}, "root_pane": {"pane_id": "w1:p2", "tab_id": "w1:t2"}}}), "")
-                    if command[:3] == ["herdr", "pane", "split"]:
-                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:pane:split", "result": {"pane": {"pane_id": "w1:p3"}}}), "")
-                    return subprocess.CompletedProcess(command, 0, "", "")
+                    if command[1:3] == ["pane", "list"]:
+                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:pane:list", "result": {"panes": []}}), "")
+                    if command[1:3] == ["agent", "start"]:
+                        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "cli:agent:start", "result": {"pane": {"pane_id": "w1:p3", "tab_id": "w1:t1", "workspace_id": "w1"}}}), "")
+                    if command[1:3] == ["pane", "send-text"]:
+                        return subprocess.CompletedProcess(command, 0, "", "")
+                    if command[1:3] == ["pane", "send-keys"]:
+                        return subprocess.CompletedProcess(command, 0, "cli:pane:send-keys", "")
+                    return saved_herdr_run(command, **kwargs)
 
-                module.workspace_manager.run = fake_herdr_run
+                module.workspace_manager.shutil.which = fake_which
+                module.herdr_client.shutil.which = fake_which
+                module.herdr_client.subprocess.run = fake_herdr_run
                 fake_md = {"taskRef": "herdr-ok", "taskWorkspacePath": str(tmp), "repos": [{"worktreePath": str(tmp)}], "tmux": {"prompts": []}}
-                launched = module.workspace_manager.launch_herdr(fake_md, {"pi_bin": "pi"}, launch_pi=True)
+                launched = module.workspace_manager.launch_herdr(fake_md, {"harness": {"id": "pi", "label": "Pi", "argv": ["pi"], "env": {}}, "herdr": {"bin": "herdr", "split": "right"}, "command_timeout": 120}, launch_harness=True)
                 assert launched["launch"]["herdrWorkspace"] == "w1", launched
-                assert [call[:3] for call in herdr_calls] == [["herdr", "workspace", "create"], ["herdr", "tab", "create"], ["herdr", "pane", "split"], ["herdr", "pane", "run"]], herdr_calls
-                assert herdr_calls[1][4] == "w1", herdr_calls
-                assert herdr_calls[2][3] == "w1:p2", herdr_calls
-                assert herdr_calls[3][3] == "w1:p3", herdr_calls
+                assert [call[1:3] for call in herdr_calls] == [["workspace", "list"], ["workspace", "create"], ["tab", "list"], ["pane", "list"], ["agent", "start"]], herdr_calls
+                assert "--tab" in herdr_calls[4] and herdr_calls[4][herdr_calls[4].index("--tab") + 1] == "w1:t1", herdr_calls
+                assert herdr_calls[4][3] == "herdr-ok-pi" and herdr_calls[4][-2:] == ["--", "pi"], herdr_calls
             finally:
-                module.workspace_manager.run = saved_wm_run
                 module.workspace_manager.shutil.which = saved_wm_which
+                module.herdr_client.shutil.which = saved_herdr_which
+                module.herdr_client.subprocess.run = saved_herdr_run
 
             legacy = workspace_root / "legacy-yaml"
             legacy.mkdir()
@@ -1226,7 +1344,7 @@ tmux:
             legacy_filtered = json.loads(handlers["pi_workspace_list"]({"workspaceRoot": str(workspace_root), "project_key": "beta"}))
             assert [entry["taskRef"] for entry in legacy_filtered["data"]["entries"]] == ["filter-beta"], legacy_filtered
 
-            # Task-orchestrator is optional in this repository state; do not fail Hermes Pi Workspaces verification when it is absent.
+            # Task-orchestrator is optional in this repository state; do not fail Hermes Coding Workspaces verification when it is absent.
             task_orchestrator = load_task_orchestrator()
             if task_orchestrator is None:
                 print("task_orchestrator_verification: skipped (optional plugin package absent)")

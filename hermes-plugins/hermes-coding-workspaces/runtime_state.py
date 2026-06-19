@@ -1,7 +1,7 @@
-"""Runtime state projection for Hermes-owned Pi workspaces.
+"""Runtime state projection for Hermes-owned coding workspaces.
 
 Durable metadata remains source of truth. This module adds live evidence from
-result/control/history artifacts, tmux liveness/cwd, and optional bridge state.
+result/control/history artifacts, Herdr metadata, and compatibility tmux/bridge evidence.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ class WorkspaceRuntimeSnapshot:
     refreshedAt: str
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
     degraded: bool = False
+    herdr: dict[str, Any] = field(default_factory=dict)
     tmux: dict[str, Any] = field(default_factory=dict)
     bridge: dict[str, Any] = field(default_factory=dict)
     prompts: list[dict[str, Any]] = field(default_factory=list)
@@ -46,6 +47,7 @@ class WorkspaceRuntimeSnapshot:
             "refreshedAt": self.refreshedAt,
             "diagnostics": self.diagnostics,
             "degraded": self.degraded,
+            "herdr": self.herdr,
             "tmux": self.tmux,
             "bridge": self.bridge,
             "prompts": self.prompts,
@@ -57,6 +59,7 @@ class WorkspaceRuntimeSnapshot:
 def build_snapshot(task_workspace: Path, metadata: dict[str, Any], config: WorkspaceConfig | None = None) -> WorkspaceRuntimeSnapshot:
     config = config or resolve_config({"workspace_root": metadata.get("workspaceRoot")})
     diagnostics: list[dict[str, Any]] = []
+    herdr = inspect_herdr(metadata)
     tmux = inspect_tmux(metadata)
     bridge = inspect_bridge(task_workspace, metadata, config)
     prompts = metadata.get("tmux", {}).get("prompts", []) or []
@@ -64,10 +67,10 @@ def build_snapshot(task_workspace: Path, metadata: dict[str, Any], config: Works
     result = read_json(task_workspace / ".pepito" / "result.json")
 
     workspace_state = workspace_state_from_metadata(task_workspace, metadata)
-    session_state = session_state_from_evidence(metadata, tmux, bridge)
-    task_state, reason = task_state_from_evidence(metadata, session_state, bridge, prompts, result)
+    session_state = session_state_from_evidence(metadata, tmux, bridge, herdr)
+    task_state, reason = task_state_from_evidence(metadata, session_state, bridge, prompts, result, herdr)
 
-    for source in (tmux, bridge):
+    for source in (herdr, tmux, bridge):
         for diagnostic in source.get("diagnostics", []) or []:
             diagnostics.append(diagnostic if isinstance(diagnostic, dict) else {"message": str(diagnostic)})
 
@@ -84,13 +87,33 @@ def build_snapshot(task_workspace: Path, metadata: dict[str, Any], config: Works
         taskWorkspacePath=str(task_workspace),
         refreshedAt=now(),
         diagnostics=diagnostics,
-        degraded=any(prompt.get("degraded") for prompt in prompts) or bridge.get("status") not in {"live", "verified"} or tmux.get("status") in {"cwd-mismatch", "uninspectable", "unavailable"},
+        degraded=any(prompt.get("degraded") for prompt in prompts) or herdr.get("status") not in {"live", "verified"},
+        herdr=herdr,
         tmux=tmux,
         bridge=bridge,
         prompts=prompts,
         history=history,
         result=result,
     )
+
+
+def herdr_send_target(metadata: dict[str, Any]) -> str | None:
+    herdr = metadata.get("herdr") if isinstance(metadata.get("herdr"), dict) else {}
+    launch = herdr.get("launch") if isinstance(herdr.get("launch"), dict) else {}
+    launch_harness = launch.get("harness") if isinstance(launch.get("harness"), dict) else {}
+    herdr_harness = herdr.get("harness") if isinstance(herdr.get("harness"), dict) else {}
+    for candidate in (
+        launch.get("agentName"),
+        launch_harness.get("id"),
+        herdr.get("agentName"),
+        herdr_harness.get("id"),
+        herdr.get("paneId"),
+        launch.get("herdrPane"),
+    ):
+        value = str(candidate or "").strip()
+        if value:
+            return value
+    return None
 
 
 def workspace_state_from_metadata(task_workspace: Path, metadata: dict[str, Any]) -> str:
@@ -102,10 +125,13 @@ def workspace_state_from_metadata(task_workspace: Path, metadata: dict[str, Any]
     return "unknown"
 
 
-def session_state_from_evidence(metadata: dict[str, Any], tmux: dict[str, Any], bridge: dict[str, Any]) -> str:
-    launch_status = metadata.get("tmux", {}).get("launch", {}).get("status")
+def session_state_from_evidence(metadata: dict[str, Any], tmux: dict[str, Any], bridge: dict[str, Any], herdr: dict[str, Any] | None = None) -> str:
+    herdr = herdr or {}
+    launch_status = metadata.get("herdr", {}).get("launch", {}).get("status") or metadata.get("tmux", {}).get("launch", {}).get("status")
     if launch_status == "stopped":
         return "stopped"
+    if herdr.get("status") in {"live", "verified"}:
+        return "active"
     if bridge.get("status") == "live":
         return "active"
     if tmux.get("status") == "alive" and tmux.get("cwdStatus") == "verified":
@@ -127,6 +153,7 @@ def task_state_from_evidence(
     bridge: dict[str, Any],
     prompts: list[dict[str, Any]],
     result: dict[str, Any] | None,
+    herdr: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     if result:
         status = str(result.get("status") or result.get("result") or "").lower()
@@ -138,6 +165,7 @@ def task_state_from_evidence(
             return "failed", "result artifact reports failure"
         if status in {"aborted", "abort", "cancelled", "canceled"}:
             return "aborted", "result artifact reports abort"
+    herdr = herdr or {}
     bridge_task_state = bridge.get("taskState")
     bridge_status = bridge.get("status")
     if bridge_task_state in {"queued", "running", "thinking", "waiting", "completed", "blocked", "failed", "aborted", "unknown"}:
@@ -147,7 +175,7 @@ def task_state_from_evidence(
             return "failed", "stale bridge task state is unverified"
         return "unknown", "unverified bridge task state ignored"
     if bridge.get("status") == "live" and bridge.get("isIdle") is False:
-        return "thinking", "bridge reports non-idle Pi session"
+        return "thinking", "legacy bridge reports non-idle session"
     latest = prompts[-1] if prompts else None
     if latest:
         delivery = latest.get("deliveryState")
@@ -156,12 +184,35 @@ def task_state_from_evidence(
         if delivery in {"waiting-confirmation", "manual-action-required"}:
             return "waiting", "latest prompt awaits confirmation or manual action"
     if session_state == "active":
+        if herdr.get("status") in {"live", "verified"}:
+            harness = herdr.get("harness") if isinstance(herdr.get("harness"), dict) else {}
+            label = harness.get("label") or harness.get("id") or "selected harness"
+            return "running", f"Herdr harness session is active for {label}; no result has been recorded yet"
         if bridge.get("isIdle") is True:
-            return "waiting", "live Pi session is idle; no result has been recorded yet"
-        return "running", "live Pi session detected; no result has been recorded yet"
+            return "waiting", "legacy bridge session is idle; no result has been recorded yet"
+        return "running", "legacy live session detected; no result has been recorded yet"
     if metadata.get("status") == "failed":
         return "failed", "workspace metadata is failed"
     return "unknown", "insufficient runtime evidence"
+
+
+def inspect_herdr(metadata: dict[str, Any]) -> dict[str, Any]:
+    herdr = metadata.get("herdr") if isinstance(metadata.get("herdr"), dict) else {}
+    launch = herdr.get("launch") if isinstance(herdr.get("launch"), dict) else {}
+    pane_id = herdr.get("paneId") or launch.get("herdrPane")
+    workspace_id = herdr.get("workspaceId") or launch.get("herdrWorkspace")
+    send_target = herdr_send_target(metadata)
+    diagnostics = normalize_diagnostics(launch.get("diagnostics"), source="herdr")
+    harness = herdr.get("harness") or launch.get("harness")
+    protocol = str((harness or {}).get("protocol") or (harness or {}).get("communication") or "terminal").strip().lower() if isinstance(harness, dict) else "terminal"
+    transport = protocol if protocol != "terminal" else "herdr"
+    if launch.get("status") == "stopped":
+        return {"status": "stopped", "paneId": pane_id, "workspaceId": workspace_id, "sendTarget": send_target, "diagnostics": diagnostics}
+    if herdr.get("available") is True and send_target:
+        return {"status": "live", "transport": transport, "paneId": pane_id, "workspaceId": workspace_id, "sendTarget": send_target, "tabId": herdr.get("tabId") or launch.get("herdrTab"), "harness": harness, "diagnostics": diagnostics}
+    if launch.get("status") == "unavailable":
+        return {"status": "unavailable", "paneId": pane_id, "workspaceId": workspace_id, "sendTarget": send_target, "diagnostics": diagnostics or [{"source": "herdr", "message": "Herdr runtime is unavailable"}]}
+    return {"status": "missing", "paneId": pane_id, "workspaceId": workspace_id, "sendTarget": send_target, "diagnostics": diagnostics}
 
 
 def inspect_tmux(metadata: dict[str, Any]) -> dict[str, Any]:

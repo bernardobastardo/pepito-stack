@@ -1,4 +1,4 @@
-"""Read-only dashboard projection for Hermes Pi workspaces."""
+"""Read-only dashboard projection for Hermes coding workspaces."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ def dashboard_item(snapshot: dict[str, Any], config: dict[str, Any] | None = Non
     state = dashboard_state(snapshot)
     capabilities = capabilities_for_snapshot(snapshot, config)
     metadata = snapshot.get("metadata", {})
+    herdr = snapshot.get("herdr", {}) if isinstance(snapshot.get("herdr"), dict) else {}
+    harness = _harness(metadata, herdr)
     return {
         "taskRef": snapshot.get("taskRef"),
         "projectKey": metadata.get("projectKey"),
@@ -25,6 +27,13 @@ def dashboard_item(snapshot: dict[str, Any], config: dict[str, Any] | None = Non
         "degraded": bool(snapshot.get("degraded")),
         "refreshedAt": snapshot.get("refreshedAt"),
         "diagnostics": snapshot.get("diagnostics", []),
+        "herdr": herdr,
+        "harness": harness,
+        "transport": "herdr",
+        "transportStatus": herdr.get("status") or "unknown",
+        "herdrPaneId": herdr.get("paneId"),
+        "herdrSendTarget": herdr.get("sendTarget") or herdr.get("agentName") or herdr.get("paneId"),
+        "herdrWorkspaceId": herdr.get("workspaceId"),
         "actions": capabilities["actions"],
     }
 
@@ -75,3 +84,13 @@ def dashboard_collection(snapshots: list[dict[str, Any]], config: dict[str, Any]
 def _first_repo(metadata: dict[str, Any]) -> dict[str, Any]:
     repos = metadata.get("repos") or []
     return repos[0] if repos else {}
+
+
+def _harness(metadata: dict[str, Any], herdr: dict[str, Any]) -> dict[str, Any]:
+    value = herdr.get("harness") or metadata.get("harness") or {}
+    if isinstance(value, str):
+        return {"id": value, "label": value}
+    if isinstance(value, dict):
+        harness_id = str(value.get("id") or value.get("name") or "unknown")
+        return {"id": harness_id, "label": str(value.get("label") or harness_id), "command": value.get("command"), "argv": value.get("argv")}
+    return {"id": "unknown", "label": "unknown"}

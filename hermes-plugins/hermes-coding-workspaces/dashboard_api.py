@@ -24,12 +24,15 @@ class WorkspaceDashboardAPI:
             task_path = wm.expand_path(metadata.get("taskWorkspacePath"))
             snapshots.append(build_snapshot(task_path, metadata, self.config).to_dict())
         collection = dashboard_collection(snapshots, self.config.to_dict())
-        return {"success": True, "data": {**collection, "skipped": payload.get("data", {}).get("skipped", []), "workspaceRoot": str(self.config.workspaceRoot), "config": self.config.to_dict(), "configDiagnostics": self.config.diagnostics}}
+        return {"success": True, "data": {**collection, "pluginName": "hermes-coding-workspaces", "pluginLabel": "Coding Workspaces", "transport": "herdr", "skipped": payload.get("data", {}).get("skipped", []), "workspaceRoot": str(self.config.workspaceRoot), "config": self.config.to_dict(), "configDiagnostics": self.config.diagnostics}}
 
     def detail(self, task_id: str) -> dict[str, Any]:
         task_path, metadata = wm.resolve_metadata(self.config.workspaceRoot, task_id)
         snapshot = build_snapshot(task_path, metadata, self.config).to_dict()
         detail = dashboard_detail(snapshot, self.config.to_dict())
+        detail["pluginName"] = "hermes-coding-workspaces"
+        detail["pluginLabel"] = "Coding Workspaces"
+        detail["transport"] = "herdr"
         detail["config"] = self.config.to_dict()
         detail["configDiagnostics"] = self.config.diagnostics
         return {"success": True, "data": detail}

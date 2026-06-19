@@ -1,9 +1,9 @@
-"""Native Hermes-side workspace manager for the hermes-pi-workspaces plugin.
+"""Native Hermes-side workspace manager for the hermes-coding-workspaces plugin.
 
 This module ports the core responsibilities that used to live in the Pi
 workspace extension into a Hermes plugin: repo discovery, branch and
-worktree creation/reuse, workspace metadata, inline prompt records, Herdr/tmux/Pi
-launch, and lifecycle/status operations.
+worktree creation/reuse, workspace metadata, inline prompt records, Herdr-backed
+harness launch, and lifecycle/status operations.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import re
 import secrets
 import shutil
 import subprocess
-import time
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -30,7 +29,14 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     yaml = None  # type: ignore[assignment]
 
-from .config import DEFAULT_WORKSPACE_ROOT, project_settings_path, resolve_config, resolve_launch_intent
+from .config import (
+    DEFAULT_WORKSPACE_ROOT,
+    project_settings_path,
+    resolve_config,
+    resolve_harness_config,
+    resolve_launch_intent,
+)
+from .herdr_client import HerdrClient, output_value
 
 METADATA_FILE = ".pepito-workspace.yaml"
 METADATA_KIND = "pepito-workspace"
@@ -63,6 +69,7 @@ class RepoInfo:
     declared_project_key: str | None
     default_branch: str
     urgent_branch: str | None
+    harness: Any | None = None
 
 
 def now() -> str:
@@ -117,6 +124,26 @@ def validate_task_ref(value: str) -> str:
     return task_id
 
 
+def generated_task_ref(project_key: str, description: str | None = None) -> str:
+    """Create a compact task id from the mandatory project key plus entropy."""
+    prefix = normalize_slug(project_key.upper(), "TASK").replace("_", "-")[:16] or "TASK"
+    suffix = secrets.token_hex(3)
+    desc = normalize_slug(description or "", "")[:40].strip("-._")
+    raw = f"{prefix}-{suffix}" + (f"-{desc}" if desc else "")
+    return validate_task_ref(raw[:96].strip("-._"))
+
+
+def task_ref_from_args(args: dict[str, Any], project_key: str) -> str:
+    task_source = args.get("task_id") or args.get("taskRef") or args.get("task")
+    if task_source is None or not str(task_source).strip():
+        description = args.get("description") or args.get("taskDescription") or args.get("task_description")
+        return generated_task_ref(project_key, str(description) if description else None)
+    # Explicit taskRef is a compatibility escape hatch and is used as-is.
+    # New/simple callers should omit it and optionally pass taskDescription so
+    # Hermes generates PROJECTKEY-<hash>[-description].
+    return validate_task_ref(str(task_source))
+
+
 def load_settings(args: dict[str, Any], require_project_roots: bool = False) -> dict[str, Any]:
     try:
         return resolve_config(args, require_project_roots=require_project_roots).to_legacy_settings()
@@ -152,12 +179,20 @@ def load_repo_config(repo: Path) -> dict[str, Any]:
     data = tomllib.loads(config_path.read_text(encoding="utf8"))
     project = data.get("project") or {}
     workspace = data.get("workspace") or {}
+    runtime = data.get("runtime") or {}
     branches = data.get("branches") or {}
     raw_key = str(project.get("key")).strip() if project.get("key") is not None else ""
     raw_name = str(project.get("name")).strip() if project.get("name") is not None else ""
     declared_project_key = normalize_project_key(raw_key) if raw_key else None
     project_name_key = normalize_project_key(raw_name) if raw_name else None
     effective_key = declared_project_key or project_name_key or normalize_project_key(repo.name)
+    runtime_harness = None
+    if isinstance(runtime, dict) and runtime.get("harness") is not None:
+        runtime_harness = runtime.get("harness")
+    elif isinstance(workspace, dict) and workspace.get("harness") is not None:
+        runtime_harness = workspace.get("harness")
+    elif data.get("harness") is not None:
+        runtime_harness = data.get("harness")
     return {
         "project_key": effective_key,
         "declared_project_key": declared_project_key,
@@ -165,6 +200,7 @@ def load_repo_config(repo: Path) -> dict[str, Any]:
         "project_name_key": project_name_key,
         "default_branch": str(workspace.get("default_branch") or branches.get("default") or "main"),
         "urgent_branch": str(branches.get("urgent")) if branches.get("urgent") else None,
+        "harness": runtime_harness,
     }
 
 
@@ -226,6 +262,7 @@ def discover_repos(project_roots: list[Path], project_key: str, max_depth: int) 
                 config.get("declared_project_key"),
                 config["default_branch"],
                 config["urgent_branch"],
+                config.get("harness"),
             )
         )
 
@@ -274,10 +311,28 @@ def repos_from_args(args: dict[str, Any], settings: dict[str, Any], project_key:
                     declared_project_key=config.get("declared_project_key"),
                     default_branch=config.get("default_branch") or "main",
                     urgent_branch=config.get("urgent_branch"),
+                    harness=config.get("harness"),
                 )
             )
         return result
     return discover_repos(settings["project_roots"], project_key, int(settings["max_depth"]))
+
+
+def repo_harness_config(repos: list[RepoInfo], settings: dict[str, Any]) -> dict[str, Any] | None:
+    harness_values = [repo.harness for repo in repos if repo.harness not in (None, "", {})]
+    if not harness_values:
+        return None
+    first = harness_values[0]
+    if any(value != first for value in harness_values[1:]):
+        raise WorkspaceValidationError("conflicting harness settings found in pepito.toml files")
+    resolved = resolve_harness_config({**settings, "harness": first})
+    return {
+        "id": resolved.id,
+        "label": resolved.label,
+        "command": resolved.command,
+        "argv": resolved.argv,
+        "env": resolved.env,
+    }
 
 
 def metadata_path(task_workspace: Path) -> Path:
@@ -419,19 +474,21 @@ def create_workspace(args: dict[str, Any]) -> dict[str, Any]:
     if not settings["enabled"]:
         return {"success": False, "error": "workspaces are disabled"}
 
-    task_source = args.get("task_id") or args.get("taskRef") or args.get("task")
-    if task_source is None:
-        task_ref = validate_task_ref(normalize_slug(f"task-{int(time.time())}", "task"))
-    else:
-        task_ref = validate_task_ref(str(task_source))
+    raw_project_key = args.get("project_key") or args.get("projectKey")
+    if (raw_project_key is None or not str(raw_project_key).strip()) and not args.get("repos"):
+        raise WorkspaceValidationError("projectKey is required")
+    project_key = normalize_project_key(raw_project_key) if raw_project_key is not None and str(raw_project_key).strip() else "default"
     prompt = args.get("prompt")
     prompt_file = args.get("prompt_file")
     if prompt is None and prompt_file:
         prompt = Path(str(prompt_file)).read_text(encoding="utf8")
-    project_key = normalize_project_key(args.get("project_key") or args.get("projectKey"))
     repos = repos_from_args(args, settings, project_key)
-    if args.get("project_key") is None and args.get("projectKey") is None and repos:
+    if (raw_project_key is None or not str(raw_project_key).strip()) and repos:
         project_key = repos[0].project_key
+    task_ref = task_ref_from_args(args, project_key)
+    project_harness = repo_harness_config(repos, settings)
+    if project_harness is not None and args.get("harness") is None:
+        settings["harness"] = project_harness
 
     workspace_root = settings["workspace_root"]
     workspace_root.mkdir(parents=True, exist_ok=True)
@@ -538,11 +595,21 @@ def apply_launch_and_prompt(task_workspace: Path, metadata: dict[str, Any], args
     intent = launch_intent_for_args(args, config)
     prompt_result = None
     if intent.tmux_requested or intent.launch_pi_requested:
-        metadata["tmux"] = launch_runtime(metadata, settings, launch_pi=intent.launch_pi_requested)
+        initial_prompt_for_launch = str(prompt) if prompt and kind == "initial" else None
+        runtime = launch_runtime(metadata, settings, launch_harness=intent.launch_pi_requested, initial_prompt=initial_prompt_for_launch)
+        metadata["herdr"] = runtime
+        metadata["harness"] = settings.get("harness")
+        metadata.setdefault("tmux", {}).update({"enabled": False, "runtime": "herdr", "prompts": runtime.get("prompts", metadata.get("tmux", {}).get("prompts", []))})
     if prompt:
-        launch = metadata.get("tmux", {}).get("launch", {})
-        can_deliver = intent.launch_pi_requested and metadata.get("tmux", {}).get("available") is True and launch.get("status") in {"launched", "reused"} and not launch.get("diagnostics")
-        if can_deliver:
+        launch = metadata.get("herdr", {}).get("launch", {})
+        prompt_delivered_by_launch = bool(launch.get("initialPromptDelivered"))
+        can_deliver = (not prompt_delivered_by_launch) and intent.launch_pi_requested and metadata.get("herdr", {}).get("available") is True and launch.get("status") in {"launched", "reused"} and not launch.get("diagnostics")
+        if prompt_delivered_by_launch:
+            prompt_entry = record_prompt(metadata, str(prompt), kind)
+            prompt_entry.update({"status": "sent", "deliveryState": "sent", "deliveryMethod": "argv", "confirmed": True, "sentAt": now()})
+            metadata.setdefault("tmux", {}).setdefault("prompts", []).append(prompt_entry)
+            write_history_event(task_workspace, {"type": "prompt", "kind": kind, "prompt": prompt_entry})
+        elif can_deliver:
             from .controls import deliver_prompt
 
             prompt_result = deliver_prompt(task_workspace, metadata, str(prompt), kind, config)
@@ -580,19 +647,20 @@ def write_prompt(task_workspace: Path, metadata: dict[str, Any], prompt: str, ki
     return entry
 
 
-def launch_runtime(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: bool) -> dict[str, Any]:
-    selection = str(settings.get("runtime_selection") or "auto").lower()
-    herdr_env = os.environ.get("HERDR_ENV") == "1" or bool(os.environ.get("HERDR_SOCKET_PATH"))
-    if selection in {"auto", "herdr"} and herdr_env and shutil.which("herdr"):
-        return launch_herdr(metadata, settings, launch_pi)
-    if selection == "herdr":
+def launch_runtime(metadata: dict[str, Any], settings: dict[str, Any], launch_harness: bool, initial_prompt: str | None = None) -> dict[str, Any]:
+    selection = str(settings.get("runtime_selection") or "herdr").lower()
+    if selection == "tmux":
         first_repo = metadata["repos"][0]["worktreePath"] if metadata.get("repos") else metadata["taskWorkspacePath"]
-        return {"enabled": True, "runtime": "herdr", "available": False, "sessionName": f"pepito-{metadata['taskRef']}", "launchPi": launch_pi, "fallbackCommands": [f"cd {first_repo}"], "prompts": metadata.get("tmux", {}).get("prompts", []), "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": ["Herdr runtime requested but HERDR_ENV/HERDR_SOCKET_PATH or herdr CLI is unavailable"]}}
-    return launch_tmux(metadata, settings, launch_pi)
+        return {"enabled": True, "runtime": "herdr", "available": False, "sessionName": tmux_session_name(metadata["taskRef"]), "launchHarness": launch_harness, "prompts": metadata.get("tmux", {}).get("prompts", []), "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": ["tmux runtime is no longer a communication fallback; Herdr is required"]}}
+    return launch_herdr(metadata, settings, launch_harness, initial_prompt=initial_prompt)
 
 
 def tmux_session_name(task_ref: str) -> str:
     return normalize_slug(f"pepito-{task_ref}", "pepito-workspace").replace("/", "-")[:80]
+
+
+def unique_herdr_agent_name(task_ref: str, harness_id: str) -> str:
+    return normalize_slug(f"{task_ref}-{harness_id}", f"{harness_id}-agent").replace("/", "-")[:80]
 
 
 def launch_tmux(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: bool) -> dict[str, Any]:
@@ -620,33 +688,248 @@ def launch_tmux(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: b
     return {"enabled": True, "runtime": "tmux", "available": True, "sessionName": session, "created": created, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": prompts, "launch": {"enabled": True, "requested": True, "status": "launched" if created else "reused", "runtime": "tmux", "launchPi": launch_pi, "cwd": first_repo, "tmuxSessionName": session, "tmuxCreated": created, "updatedAt": now(), "fallbackCommands": fallback, "diagnostics": diagnostics}}
 
 
-def launch_herdr(metadata: dict[str, Any], settings: dict[str, Any], launch_pi: bool) -> dict[str, Any]:
-    pi_bin = settings["pi_bin"]
-    pi_available = shutil.which(pi_bin) is not None
+def launch_herdr(metadata: dict[str, Any], settings: dict[str, Any], launch_harness: bool, initial_prompt: str | None = None) -> dict[str, Any]:
+    harness = settings.get("harness") if isinstance(settings.get("harness"), dict) else {"id": "pi", "label": "Pi", "argv": [settings.get("pi_bin") or "pi"]}
+    argv = [str(part) for part in harness.get("argv", []) if str(part).strip()]
+    initial_prompt_mode = str(harness.get("initialPromptMode") or harness.get("initial_prompt_mode") or "none").strip().lower()
+    launch_argv = [*argv]
+    initial_prompt_delivered = False
+    if launch_harness and initial_prompt and initial_prompt_mode == "argv":
+        launch_argv.append(str(initial_prompt))
+        initial_prompt_delivered = True
+    harness_id = str(harness.get("id") or "custom")
+    harness_protocol = str(harness.get("protocol") or harness.get("communication") or "terminal").strip().lower()
+    agent_suffix = harness_id if harness_protocol == "terminal" else harness_protocol if harness_protocol.startswith(f"{harness_id}-") else f"{harness_id}-{harness_protocol}"
+    agent_name = unique_herdr_agent_name(str(metadata.get("taskRef") or "workspace"), agent_suffix)
     first_repo = metadata["repos"][0]["worktreePath"] if metadata.get("repos") else metadata["taskWorkspacePath"]
     session = tmux_session_name(metadata["taskRef"])
-    fallback = [f"cd {first_repo}"]
-    if launch_pi:
-        fallback.append(pi_bin)
-    workspace = run(["herdr", "workspace", "create", "--cwd", first_repo, "--label", session], allow_failure=True, timeout=10)
-    if workspace.returncode != 0:
-        return {"enabled": True, "runtime": "herdr", "available": False, "sessionName": session, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": metadata.get("tmux", {}).get("prompts", []), "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": [workspace.stderr or workspace.stdout or "herdr workspace create failed"], "fallbackCommands": fallback}}
-    workspace_id = herdr_output_value(workspace.stdout, [("result", "workspace", "workspace_id"), ("result", "root_pane", "workspace_id"), ("workspace", "workspace_id"), ("workspace_id",)]) or session
-    tab = run(["herdr", "tab", "create", "--workspace", workspace_id, "--label", "pi"], allow_failure=True, timeout=10)
-    tab_id = herdr_output_value(tab.stdout, [("result", "tab", "tab_id"), ("result", "root_pane", "tab_id"), ("tab", "tab_id"), ("tab_id",)]) if tab.returncode == 0 else None
-    split_target = herdr_output_value(tab.stdout, [("result", "root_pane", "pane_id"), ("root_pane", "pane_id"), ("pane", "pane_id"), ("pane_id",)]) if tab.returncode == 0 else None
-    pane = run(["herdr", "pane", "split", split_target or tab_id or workspace_id, "--direction", "right"], allow_failure=True, timeout=10)
-    if pane.returncode == 0 and launch_pi and pi_available:
-        pane_id = herdr_output_value(pane.stdout, [("result", "pane", "pane_id"), ("result", "new_pane", "pane_id"), ("pane", "pane_id"), ("new_pane", "pane_id"), ("pane_id",)])
-        if pane_id:
-            run(["herdr", "pane", "run", pane_id, f"exec {shlex_quote(pi_bin)}"], cwd=Path(first_repo), allow_failure=True, timeout=10)
     prompts = metadata.get("tmux", {}).get("prompts", [])
-    diagnostics = [] if pi_available or not launch_pi else [f"{pi_bin} binary not found; Herdr shell opened"]
-    if tab.returncode != 0:
-        diagnostics.append(tab.stderr or tab.stdout or "herdr tab create failed")
-    if pane.returncode != 0:
-        diagnostics.append(pane.stderr or pane.stdout or "herdr pane split failed")
-    return {"enabled": True, "runtime": "herdr", "available": True, "sessionName": session, "created": True, "launchPi": launch_pi, "fallbackCommands": fallback, "prompts": prompts, "launch": {"enabled": True, "requested": True, "status": "launched", "runtime": "herdr", "launchPi": launch_pi, "cwd": first_repo, "herdrWorkspace": workspace_id, "updatedAt": now(), "fallbackCommands": fallback, "diagnostics": diagnostics}}
+    fallback = [f"cd {first_repo}", "start Herdr and retry the workspace action"]
+    herdr_config = settings.get("herdr") if isinstance(settings.get("herdr"), dict) else {}
+    client = HerdrClient(bin_path=str(herdr_config.get("bin") or "herdr"), timeout=max(1, int(settings.get("command_timeout") or 120)))
+    base = {"enabled": True, "runtime": "herdr", "sessionName": session, "launchHarness": launch_harness, "harness": harness, "fallbackCommands": fallback, "prompts": prompts}
+    if not client.available():
+        diagnostics = [f"Herdr CLI not found: {client.bin_path}"]
+        return base | {"available": False, "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": diagnostics, "fallbackCommands": fallback}}
+    if launch_harness and not launch_argv:
+        return base | {"available": False, "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": [f"harness {harness_id} command is required"], "fallbackCommands": fallback}}
+    if launch_harness and shutil.which(launch_argv[0]) is None:
+        return base | {"available": False, "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": [f"harness {harness_id} executable not found: {launch_argv[0]}"], "fallbackCommands": fallback}}
+
+    recorded = metadata.get("herdr") if isinstance(metadata.get("herdr"), dict) else {}
+    launch = recorded.get("launch") if isinstance(recorded.get("launch"), dict) else {}
+    recorded_workspace_id = recorded.get("workspaceId") or launch.get("herdrWorkspace")
+    recorded_tab_id = recorded.get("tabId") or launch.get("herdrTab")
+    recorded_pane_id = recorded.get("paneId") or launch.get("herdrPane")
+    commands: dict[str, list[str] | None] = {"workspace": None, "tab": None, "agent": None, "pane": None, "run": None}
+    diagnostics: list[str] = []
+
+    workspace_id = None
+    created_root_tab_id = None
+    created_root_pane: dict[str, Any] | None = None
+    if recorded_workspace_id:
+        workspace_check = client.get_workspace(str(recorded_workspace_id))
+        commands["workspace"] = workspace_check.command
+        if workspace_check.ok:
+            workspace_id = str(recorded_workspace_id)
+        else:
+            diagnostics.extend(f"recorded Herdr workspace {recorded_workspace_id} unavailable: {item}" for item in (workspace_check.diagnostics or ["not found"]))
+    workspace_created = False
+    if workspace_id is None:
+        discovered_workspace = find_herdr_workspace(client, session)
+        if discovered_workspace is not None:
+            workspace_id = str(discovered_workspace.get("workspace_id") or discovered_workspace.get("id"))
+    if workspace_id is None:
+        workspace = client.create_workspace(cwd=first_repo, label=session, env=harness.get("env"), focus=bool(herdr_config.get("focus")))
+        commands["workspace"] = workspace.command
+        if not workspace.ok:
+            return base | {"available": False, "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "updatedAt": now(), "diagnostics": workspace.diagnostics, "command": workspace.command, "fallbackCommands": fallback}}
+        workspace_id = output_value(workspace.data, [("result", "workspace", "workspace_id"), ("result", "root_pane", "workspace_id"), ("result", "root_tab", "workspace_id"), ("workspace", "workspace_id"), ("workspace_id",), ("id",)]) or session
+        created_root_tab_id = output_value(workspace.data, [("result", "root_tab", "tab_id"), ("result", "root_pane", "tab_id"), ("result", "workspace", "root_tab_id"), ("root_tab", "tab_id"), ("root_pane", "tab_id")])
+        created_root_pane = herdr_record(workspace.data, "root_pane")
+        workspace_created = True
+
+    tab_id = None
+    if recorded_tab_id:
+        tab_check = client.get_tab(str(recorded_tab_id))
+        commands["tab"] = tab_check.command
+        if tab_check.ok:
+            tab_id = str(recorded_tab_id)
+        else:
+            diagnostics.extend(f"recorded Herdr tab {recorded_tab_id} unavailable: {item}" for item in (tab_check.diagnostics or ["not found"]))
+    if tab_id is None:
+        discovered_tab = find_herdr_tab(client, str(workspace_id), label=harness_id)
+        if discovered_tab is not None:
+            tab_id = str(discovered_tab.get("tab_id") or discovered_tab.get("id"))
+    if tab_id is None and created_root_tab_id:
+        tab_id = str(created_root_tab_id)
+    tab_created = False
+    if tab_id is None:
+        tab = client.create_tab(workspace_id=str(workspace_id), cwd=first_repo, label=harness_id, env=harness.get("env"), focus=bool(herdr_config.get("focus")))
+        commands["tab"] = tab.command
+        if not tab.ok:
+            return base | {"available": False, "workspaceId": workspace_id, "launch": {"status": "unavailable", "runtime": "herdr", "cwd": first_repo, "herdrWorkspace": workspace_id, "updatedAt": now(), "diagnostics": tab.diagnostics, "command": tab.command, "fallbackCommands": fallback}}
+        tab_id = output_value(tab.data, [("result", "tab", "tab_id"), ("result", "root_pane", "tab_id"), ("tab", "tab_id"), ("tab_id",), ("id",)])
+        tab_created = True
+
+    pane_id = None
+    if recorded_pane_id:
+        pane_check = client.get_pane(str(recorded_pane_id))
+        commands["pane"] = pane_check.command
+        if pane_check.ok:
+            pane_records = extract_herdr_records(pane_check.data, "panes")
+            if not pane_records:
+                diagnostics.append(f"recorded Herdr pane {recorded_pane_id} returned no pane details")
+            elif not pane_matches_context(pane_records[0], str(workspace_id), tab_id=str(tab_id) if tab_id else None, cwd=first_repo):
+                diagnostics.append(f"recorded Herdr pane {recorded_pane_id} does not match the selected workspace/tab/cwd")
+            elif pane_has_agent(pane_records[0]):
+                pane_id = str(recorded_pane_id)
+            else:
+                diagnostics.append(f"recorded Herdr pane {recorded_pane_id} is present but has no detected harness agent")
+        else:
+            diagnostics.extend(f"recorded Herdr pane {recorded_pane_id} unavailable: {item}" for item in (pane_check.diagnostics or ["not found"]))
+    if pane_id is None and created_root_pane and pane_matches_context(created_root_pane, str(workspace_id), tab_id=str(tab_id) if tab_id else None, cwd=first_repo) and pane_has_agent(created_root_pane):
+        pane_id = str(created_root_pane.get("pane_id") or created_root_pane.get("id") or "") or None
+    if pane_id is None:
+        discovered_pane = find_herdr_pane(client, str(workspace_id), tab_id=str(tab_id) if tab_id else None, cwd=first_repo)
+        if discovered_pane is not None and pane_has_agent(discovered_pane):
+            pane_id = str(discovered_pane.get("pane_id") or discovered_pane.get("id"))
+
+    agent_result = None
+    if pane_id is None and launch_harness:
+        agent_result = client.start_agent(
+            agent_name,
+            cwd=first_repo,
+            workspace_id=str(workspace_id),
+            tab_id=str(tab_id) if tab_id else None,
+            split=str(herdr_config.get("split") or "right"),
+            env=harness.get("env"),
+            focus=bool(herdr_config.get("focus")),
+            argv=launch_argv,
+        )
+        commands["agent"] = agent_result.command
+        if not agent_result.ok:
+            diagnostics.extend(agent_result.diagnostics)
+        else:
+            pane_id = output_value(agent_result.data, [("result", "pane", "pane_id"), ("result", "agent", "pane_id"), ("result", "terminal", "pane_id"), ("pane", "pane_id"), ("agent", "pane_id"), ("pane_id",)])
+            tab_id = output_value(agent_result.data, [("result", "tab", "tab_id"), ("result", "pane", "tab_id"), ("pane", "tab_id"), ("tab_id",)]) or tab_id
+    elif pane_id is None:
+        diagnostics.append("Herdr send target is not recorded or discoverable")
+
+    if launch_harness and agent_result is not None and agent_result.ok and not pane_id:
+        diagnostics.append("Herdr agent start did not return a pane id")
+    if agent_result is not None and agent_result.ok:
+        diagnostics = []
+    status = "reused" if pane_id and not diagnostics and not workspace_created and agent_result is None else "launched" if (pane_id or agent_result is not None) and not diagnostics else "unavailable"
+    available = bool(pane_id or agent_result is not None) and not diagnostics
+    return base | {
+        "available": available,
+        "workspaceId": workspace_id,
+        "tabId": tab_id,
+        "paneId": pane_id,
+        "created": workspace_created or tab_created or agent_result is not None,
+        "launch": {
+            "enabled": True,
+            "requested": True,
+            "status": status,
+            "runtime": "herdr",
+            "launchHarness": launch_harness,
+            "harness": harness,
+            "cwd": first_repo,
+            "herdrWorkspace": workspace_id,
+            "herdrTab": tab_id,
+            "herdrPane": pane_id,
+            "updatedAt": now(),
+            "commands": commands,
+            "startMethod": "agent.start" if agent_result is not None else None,
+            "agentName": agent_name if agent_result is not None else None,
+            "initialPromptDelivered": initial_prompt_delivered if agent_result is not None else False,
+            "initialPromptMode": initial_prompt_mode if initial_prompt_delivered else None,
+            "fallbackCommands": fallback,
+            "diagnostics": diagnostics,
+        },
+    }
+
+
+def find_herdr_workspace(client: HerdrClient, label: str) -> dict[str, Any] | None:
+    result = client.list_workspaces()
+    if not result.ok:
+        return None
+    for workspace in extract_herdr_records(result.data, "workspaces"):
+        if str(workspace.get("label") or "") == label:
+            return workspace
+    return None
+
+
+def find_herdr_tab(client: HerdrClient, workspace_id: str, *, label: str) -> dict[str, Any] | None:
+    result = client.list_tabs(workspace_id=workspace_id)
+    if not result.ok:
+        return None
+    fallback = None
+    for tab in extract_herdr_records(result.data, "tabs"):
+        if str(tab.get("tab_id") or "").startswith(f"{workspace_id}:"):
+            fallback = fallback or tab
+        if str(tab.get("label") or "") == label:
+            return tab
+    return fallback
+
+
+def find_herdr_pane(client: HerdrClient, workspace_id: str, *, tab_id: str | None, cwd: str) -> dict[str, Any] | None:
+    result = client.list_panes(workspace_id=workspace_id)
+    if not result.ok:
+        return None
+    fallback = None
+    for pane in extract_herdr_records(result.data, "panes"):
+        if not pane_matches_context(pane, workspace_id, tab_id=tab_id, cwd=cwd):
+            continue
+        if pane.get("cwd"):
+            return pane
+        fallback = fallback or pane
+    return fallback
+
+
+def pane_matches_context(pane: dict[str, Any], workspace_id: str, *, tab_id: str | None, cwd: str) -> bool:
+    pane_workspace_id = str(pane.get("workspace_id") or pane.get("workspaceId") or "")
+    if pane_workspace_id and pane_workspace_id != workspace_id:
+        return False
+    pane_id = str(pane.get("pane_id") or pane.get("id") or "")
+    if pane_id and ":" in pane_id and not pane_id.startswith(f"{workspace_id}:"):
+        return False
+    pane_tab_id = str(pane.get("tab_id") or pane.get("tabId") or "")
+    if tab_id and pane_tab_id and pane_tab_id != tab_id:
+        return False
+    pane_cwd = str(pane.get("cwd") or "").removesuffix(" (deleted)")
+    if pane_cwd:
+        try:
+            return Path(pane_cwd).resolve() == Path(cwd).resolve()
+        except OSError:
+            return False
+    return True
+
+
+def pane_has_agent(pane: dict[str, Any]) -> bool:
+    status = str(pane.get("agent_status") or pane.get("agentStatus") or "").strip().lower()
+    return status not in {"", "unknown", "none"}
+
+
+def extract_herdr_records(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    candidates: list[Any] = [data.get(key)]
+    result = data.get("result") if isinstance(data.get("result"), dict) else {}
+    candidates.extend([result.get(key), result.get(key.removesuffix("s"))])
+    for candidate in candidates:
+        if isinstance(candidate, list):
+            return [item for item in candidate if isinstance(item, dict)]
+        if isinstance(candidate, dict):
+            return [candidate]
+    return []
+
+
+def herdr_record(data: dict[str, Any], key: str) -> dict[str, Any] | None:
+    result = data.get("result") if isinstance(data.get("result"), dict) else {}
+    for candidate in (result.get(key), data.get(key)):
+        if isinstance(candidate, dict):
+            return candidate
+    return None
 
 
 def herdr_output_value(stdout: str, paths: list[tuple[str, ...]]) -> str | None:
@@ -716,7 +999,7 @@ def state_workspace(args: dict[str, Any]) -> dict[str, Any]:
     from .config import resolve_config
 
     snapshot = build_snapshot(task_path, md, resolve_config(args)).to_dict()
-    return {"success": True, "data": {"metadata": md, "taskWorkspacePath": str(task_path), "taskWorkspaceExists": task_path.exists(), "repos": repos, "tmuxAlive": snapshot.get("tmux", {}).get("status") == "alive", "snapshot": snapshot}}
+    return {"success": True, "data": {"metadata": md, "taskWorkspacePath": str(task_path), "taskWorkspaceExists": task_path.exists(), "repos": repos, "herdrStatus": snapshot.get("herdr", {}).get("status"), "herdrPaneId": snapshot.get("herdr", {}).get("paneId"), "harness": snapshot.get("herdr", {}).get("harness") or md.get("harness"), "legacyTmuxAlive": snapshot.get("tmux", {}).get("status") == "alive", "snapshot": snapshot}}
 
 
 def prompt_command(args: dict[str, Any], kind: str) -> dict[str, Any]:
@@ -761,14 +1044,26 @@ def result_workspace(args: dict[str, Any]) -> dict[str, Any]:
 def stop_workspace(args: dict[str, Any]) -> dict[str, Any]:
     settings = load_settings(args, require_project_roots=False)
     _, md = resolve_metadata(settings["workspace_root"], require_task(args))
-    session = md.get("tmux", {}).get("sessionName")
+    herdr = md.get("herdr") if isinstance(md.get("herdr"), dict) else {}
+    pane_id = herdr.get("paneId") or herdr.get("launch", {}).get("herdrPane")
+    workspace_id = herdr.get("workspaceId") or herdr.get("launch", {}).get("herdrWorkspace")
+    client = HerdrClient(bin_path=str(settings.get("herdr", {}).get("bin") or "herdr"), timeout=max(1, int(settings.get("command_timeout") or 120)))
+    diagnostics: list[str] = []
     stopped = False
-    if session and shutil.which("tmux"):
-        stopped = run(["tmux", "kill-session", "-t", session], allow_failure=True, timeout=10).returncode == 0
-    md.setdefault("tmux", {}).setdefault("launch", {})["status"] = "stopped" if stopped else "missing"
-    write_history_event(Path(md["taskWorkspacePath"]), {"type": "control", "action": "stop", "status": "stopped" if stopped else "missing", "sessionName": session})
+    if pane_id:
+        pane_close = client.close_pane(str(pane_id))
+        stopped = pane_close.ok
+        diagnostics.extend(pane_close.diagnostics)
+    elif workspace_id:
+        workspace_close = client.close_workspace(str(workspace_id))
+        stopped = workspace_close.ok
+        diagnostics.extend(workspace_close.diagnostics)
+    else:
+        diagnostics.append("Herdr pane/workspace id is not recorded")
+    md.setdefault("herdr", {}).setdefault("launch", {})["status"] = "stopped" if stopped else "missing"
+    write_history_event(Path(md["taskWorkspacePath"]), {"type": "control", "action": "stop", "status": "stopped" if stopped else "missing", "herdrPane": pane_id, "herdrWorkspace": workspace_id, "diagnostics": diagnostics})
     write_metadata(md)
-    return {"success": True, "data": {"taskRef": md.get("taskRef"), "sessionName": session, "stopped": stopped, "action": "stop"}}
+    return {"success": True, "data": {"taskRef": md.get("taskRef"), "herdrPane": pane_id, "herdrWorkspace": workspace_id, "stopped": stopped, "action": "stop", "diagnostics": diagnostics}}
 
 
 def clean_workspace(args: dict[str, Any]) -> dict[str, Any]:

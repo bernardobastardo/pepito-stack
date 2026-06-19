@@ -1,4 +1,4 @@
-"""Tool-facing configuration helpers for Hermes Pi workspaces."""
+"""Tool-facing configuration helpers for Hermes coding workspaces."""
 
 from __future__ import annotations
 
@@ -52,6 +52,9 @@ _EXPECTED_CONFIG_ERROR_PREFIXES = (
     "unknown bridge config field",
     "unknown fallback config field",
     "unknown compatibility config field",
+    "unknown harness",
+    "harness ",
+    "herdr.split must be",
     "commandTimeoutMs must be positive",
     "maxDiscoveryDepth must be non-negative",
     "workspaceRoot is required",
@@ -91,6 +94,6 @@ def config_validate(args: dict[str, Any]) -> dict[str, Any]:
 def config_set(args: dict[str, Any]) -> dict[str, Any]:
     try:
         result = config.persist_config(args)
-        return {"success": True, "data": result, "summary": f"Hermes Pi workspaces config saved to {result['settingsPath']}"}
+        return {"success": True, "data": result, "summary": f"Hermes coding workspaces config saved to {result['settingsPath']}"}
     except ValueError as exc:
         return _expected_invalid_config(exc, "set")

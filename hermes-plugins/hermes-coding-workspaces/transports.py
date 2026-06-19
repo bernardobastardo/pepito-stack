@@ -1,7 +1,7 @@
 """Transport adapters for Hermes workspace controls.
 
-Bridge delivery is preferred. Tmux/manual fallbacks are explicit degraded modes
-and never report bridge acknowledgement.
+Herdr is the canonical prompt/control transport. Legacy bridge and tmux helpers
+remain only for migration tests and compatibility diagnostics.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .config import DEFAULT_BRIDGE_BIN, WorkspaceConfig, bridge_lookup_cwd, resolve_bridge_client
+from .herdr_client import HerdrClient
+from .runtime_state import herdr_send_target
 from .workspace_manager import now, run
 
 
@@ -131,7 +133,7 @@ class TmuxFallbackTransport:
                     self.name,
                     degraded=True,
                     diagnostics=[f"tmux fallback requires verified cwd; observed {cwd_status or 'unknown'}"],
-                    fallbackCommands=[f"tmux attach -t {session}", "send the prompt through pi-bridge after the session is registered"],
+                    fallbackCommands=[f"tmux attach -t {session}", "recover the Herdr pane and resend through Herdr"],
                 )
         if shutil.which("tmux") is None:
             return manual_outcome(metadata, prompt_text, ["tmux binary not found"])
@@ -144,26 +146,56 @@ class TmuxFallbackTransport:
 class TransportRouter:
     def __init__(self, config: WorkspaceConfig) -> None:
         self.config = config
-        self.bridge = PiBridgeTransport(config)
-        self.tmux = TmuxFallbackTransport(config)
+        self.client = HerdrClient(bin_path=config.herdr.bin, timeout=max(1, int(config.commandTimeoutMs / 1000)))
 
     def send(self, metadata: dict[str, Any], prompt_text: str, kind: str, snapshot: dict[str, Any] | None = None) -> TransportOutcome:
-        bridge = self.bridge.send(metadata, prompt_text, kind)
-        if bridge.status in {"accepted", "sent", "waiting-confirmation"}:
-            return bridge
-        fallback = self.tmux.send(metadata, prompt_text, kind, snapshot=snapshot)
-        if fallback.status in {"sent", "waiting-confirmation", "failed"}:
-            fallback.diagnostics = [*bridge.diagnostics, *fallback.diagnostics]
-            return fallback
-        manual = manual_outcome(metadata, prompt_text, [*bridge.diagnostics, *fallback.diagnostics])
-        return manual
+        del snapshot
+        target = herdr_send_target(metadata)
+        if not target:
+            return TransportOutcome("unavailable", "herdr", diagnostics=["Herdr send target is not recorded for this workspace"])
+        herdr = metadata.get("herdr") if isinstance(metadata.get("herdr"), dict) else {}
+        launch = herdr.get("launch") if isinstance(herdr.get("launch"), dict) else {}
+        pane_id = str(herdr.get("paneId") or launch.get("herdrPane") or "").strip() or None
+        protocol = harness_protocol(metadata)
+        if protocol in {"pi-rpc", "jsonl-rpc"}:
+            if not pane_id:
+                return TransportOutcome("unavailable", protocol, diagnostics=["Herdr RPC pane id is not recorded for this workspace"])
+            result = self.client.send_jsonl(pane_id, json.dumps(rpc_prompt_payload(prompt_text, kind), ensure_ascii=False, separators=(",", ":")))
+            method = protocol
+        else:
+            result = self.client.send_agent(str(target), prompt_text, pane_id=pane_id)
+            method = "herdr"
+        if result.ok:
+            return TransportOutcome("sent", method, confirmed=True, correlationId=(result.stdout or "").strip() or None)
+        return TransportOutcome("failed", method, diagnostics=result.diagnostics or [result.stderr or result.stdout or "Herdr send failed"])
+
+
+def harness_protocol(metadata: dict[str, Any]) -> str:
+    herdr = metadata.get("herdr") if isinstance(metadata.get("herdr"), dict) else {}
+    launch = herdr.get("launch") if isinstance(herdr.get("launch"), dict) else {}
+    for container in (metadata.get("harness"), herdr.get("harness"), launch.get("harness")):
+        if isinstance(container, dict):
+            value = str(container.get("protocol") or container.get("communication") or "").strip().lower()
+            if value:
+                return value
+    return "terminal"
+
+
+def rpc_prompt_payload(prompt_text: str, kind: str) -> dict[str, Any]:
+    if kind == "steer":
+        command = "steer"
+    elif kind in {"follow-up", "follow_up", "followUp"}:
+        command = "follow_up"
+    else:
+        command = "prompt"
+    return {"type": command, "message": prompt_text}
 
 
 def manual_outcome(metadata: dict[str, Any], prompt_text: str, diagnostics: list[str] | None = None) -> TransportOutcome:
     del prompt_text
     task_path = metadata.get("taskWorkspacePath") or "."
     session = metadata.get("tmux", {}).get("sessionName")
-    commands = [f"cd {task_path}", "wait for the Pi session bridge registration, then resend through pi-bridge"]
+    commands = [f"cd {task_path}", "start or recover the Herdr target, then resend through Herdr"]
     if session:
         commands.insert(0, f"tmux attach -t {session}")
     return TransportOutcome(

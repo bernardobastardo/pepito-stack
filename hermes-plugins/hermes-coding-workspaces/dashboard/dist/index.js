@@ -16,7 +16,7 @@
   const CardContent = C.CardContent || "div";
   const Badge = C.Badge || "span";
   const Button = C.Button || "button";
-  const apiBase = "/api/plugins/hermes-pi-workspaces";
+  const apiBase = "/api/plugins/hermes-coding-workspaces";
   const actionRoutePrefix = "/actions/";
 
   function h(type, props) {
@@ -66,17 +66,17 @@
   function ConfigSummary(props) {
     const config = props.config || {};
     const projectRoots = Array.isArray(config.projectRoots) ? config.projectRoots.join(", ") : "";
-    const bridge = config.bridge || {};
-    const fallback = config.fallback || {};
+    const herdr = config.herdr || {};
+    const harness = config.harness || {};
     return h(Card, null,
       h(CardHeader, null, h(CardTitle, null, "Effective configuration")),
       h(CardContent, { className: "grid gap-3 text-sm md:grid-cols-2" },
         h(SummaryRow, { label: "Workspace root", value: config.workspaceRoot }),
         h(SummaryRow, { label: "Project roots", value: projectRoots }),
         h(SummaryRow, { label: "Max discovery depth", value: config.maxDiscoveryDepth }),
-        h(SummaryRow, { label: "Pi command", value: config.piBin || "pi" }),
-        h(SummaryRow, { label: "Bridge control", value: "enabled=" + Boolean(bridge.enabled) + ", runtime tool=pi-bridge, requires pi-session-bridge" }),
-        h(SummaryRow, { label: "Fallback", value: "enabled=" + Boolean(fallback.enabled) + ", tmuxSendKeys=" + Boolean(fallback.allowTmuxSendKeys) + ", requireVerifiedCwd=" + Boolean(fallback.requireVerifiedCwd) }),
+        h(SummaryRow, { label: "Harness", value: (harness.label || harness.id || "pi") + " (" + (harness.command || (Array.isArray(harness.argv) ? harness.argv.join(" ") : config.piBin || "pi")) + ")" }),
+        h(SummaryRow, { label: "Herdr communication", value: "enabled=" + Boolean(herdr.enabled !== false) + ", command=" + (herdr.bin || "herdr") + ", required=" + Boolean(herdr.require !== false) }),
+        h(SummaryRow, { label: "Runtime broker", value: config.runtimeSelection || "herdr" }),
         h(SummaryRow, { label: "Target settings path", value: props.settingsPath }),
         h(SummaryRow, { label: "Selected save scope", value: props.scope || "not selected" }),
         h(SummaryRow, { label: "Selected project cwd", value: props.cwd })
@@ -166,7 +166,7 @@
       ),
       h(CardContent, { className: "space-y-3" },
         items.length === 0
-          ? h("p", { className: "text-sm text-muted-foreground" }, "No Hermes Pi workspaces found for the current configuration.")
+          ? h("p", { className: "text-sm text-muted-foreground" }, "No Hermes coding workspaces found for the current configuration.")
           : items.map(function (item) {
               const diagnostics = Array.isArray(item.diagnostics) ? item.diagnostics : [];
               return h("div", { key: item.taskRef || item.workspacePath, className: "rounded-lg border border-border p-3" },
@@ -180,6 +180,9 @@
                 h("div", { className: "mt-2 grid gap-2 text-xs text-muted-foreground md:grid-cols-3" },
                   h("span", null, "session: " + (item.sessionState || "unknown")),
                   h("span", null, "task: " + (item.taskState || "unknown")),
+                  h("span", null, "harness: " + ((item.harness && (item.harness.label || item.harness.id)) || "unknown")),
+                  h("span", null, "transport: " + (item.transport || "herdr") + " / " + (item.transportStatus || "unknown")),
+                  h("span", null, "Herdr target: " + (item.herdrSendTarget || item.herdrPaneId || "not recorded")),
                   h("span", null, item.degraded ? "degraded" : "normal")
                 ),
                 item.stateReason ? h("p", { className: "mt-2 text-xs text-muted-foreground" }, item.stateReason) : null,
@@ -371,7 +374,7 @@
     return h(Card, null,
       h(CardHeader, null, h(CardTitle, null, "Config edit")),
       h(CardContent, { className: "space-y-4" },
-        h("p", { className: "text-sm text-muted-foreground" }, "Edit Hermes Pi Workspaces settings with backend-provided fields. Backend validation is the source of truth; diagnostics are read-only and stripped from the saved payload."),
+        h("p", { className: "text-sm text-muted-foreground" }, "Edit Hermes Coding Workspaces settings with backend-provided fields. Backend validation is the source of truth; diagnostics are read-only and stripped from the saved payload."),
         h("div", { className: "grid gap-3 md:grid-cols-2" },
           h("label", { className: "space-y-1 text-sm" },
             h(FieldLabel, null, "Save scope"),
@@ -405,7 +408,7 @@
     );
   }
 
-  function HermesPiWorkspacesPage() {
+  function HermesCodingWorkspacesPage() {
     const initial = { items: [], counts: {}, config: null, configDiagnostics: [] };
     const stateTuple = useState(initial);
     const data = stateTuple[0];
@@ -526,8 +529,8 @@
     return h("div", { className: "space-y-4" },
       h("div", { className: "flex flex-wrap items-center justify-between gap-3" },
         h("div", null,
-          h("h1", { className: "text-2xl font-semibold" }, "Hermes Pi Workspaces"),
-          h("p", { className: "text-sm text-muted-foreground" }, "Workspace status, runtime state, controls, and shared configuration from hermes-pi-workspaces.")
+          h("h1", { className: "text-2xl font-semibold" }, "Hermes Coding Workspaces"),
+          h("p", { className: "text-sm text-muted-foreground" }, "Herdr-backed coding workspace status, selected harness state, controls, and shared configuration from hermes-coding-workspaces.")
         ),
         h(Button, { type: "button", onClick: load, disabled: busy }, busy ? "Refreshing…" : "Refresh")
       ),
@@ -543,5 +546,5 @@
     );
   }
 
-  window.__HERMES_PLUGINS__.register("hermes-pi-workspaces", HermesPiWorkspacesPage);
+  window.__HERMES_PLUGINS__.register("hermes-coding-workspaces", HermesCodingWorkspacesPage);
 })();
