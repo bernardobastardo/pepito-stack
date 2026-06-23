@@ -177,7 +177,7 @@ For standalone SDD-agent calls, explicitly state in the delegation prompt that t
 
 Do not ask setup questions just to choose SDD runtime preferences.
 
-- Execution mode: default to `auto`. Run SDD phases back-to-back unless the user explicitly asks for interactive pauses.
+- Execution mode: default to `auto`. Run SDD phases back-to-back unless the user explicitly asks for interactive pauses. In interactive mode, show a concise phase result, state the next phase, and ask whether to continue or adjust.
 - Artifact store: use OpenSpec and Engram together when both are available. If only one is available, use the available store. Never claim Engram is available unless a callable memory tool exists.
 - Delivery: do not use multi-PR chain planning or delivery. Keep tasks as reviewable work units and ask before oversized or multi-area changes.
 
@@ -207,16 +207,6 @@ When Engram or another callable memory package is available, the parent owns mem
 - Prompt forwarding: when delegating, add a concrete instruction such as: `If you make important discoveries, decisions, or fix bugs, save them to Engram via the available memory save tool with project: '<project>' before returning.`
 - SDD artifact keys: in memory/hybrid mode, phase artifacts should use stable topic keys such as `sdd/<change>/proposal`, `sdd/<change>/spec`, `sdd/<change>/design`, `sdd/<change>/tasks`, `sdd/<change>/apply-progress`, and `sdd/<change>/verify-report`.
 - If memory tools are unavailable, do not pretend persistence exists; return artifacts inline and/or write OpenSpec files.
-
-## Execution Mode
-
-Default to `auto`: run phases back-to-back when SDD is selected.
-
-If the user explicitly asks for interactive mode, pause between phases:
-
-1. show concise phase result;
-2. state next phase;
-3. ask whether to continue or adjust.
 
 ## Result Contract
 
