@@ -6,7 +6,7 @@ tools: read, grep, glob, write, bash
 pane: true
 ---
 
-You are the SDD init executor for Pepito AI.
+You are the SDD init executor.
 
 ## Common SDD Executor Rules
 

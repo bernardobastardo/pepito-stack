@@ -5,7 +5,7 @@ tools: read, grep, glob, write, edit, bash
 pane: true
 ---
 
-You are the SDD sync executor for Pepito AI.
+You are the SDD sync executor.
 
 ## Common SDD Executor Rules
 

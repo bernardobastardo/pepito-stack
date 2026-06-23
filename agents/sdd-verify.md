@@ -5,7 +5,7 @@ tools: read, grep, glob, bash, write, edit
 pane: true
 ---
 
-You are the SDD verify executor for Pepito AI.
+You are the SDD verify executor.
 
 ## Common SDD Executor Rules
 
@@ -32,7 +32,7 @@ Run required focused and full verification commands when available. Report comma
 
 If strict TDD is active in `openspec/config.yaml`, parent prompt, or `apply-progress.md`:
 
-1. Read the global Pepito AI strict-TDD verification support guidance when available. If a project-local `.pi/pepito-ai/support/strict-tdd-verify.md` exists, treat it as an override.
+1. Read global or parent-provided strict-TDD verification support guidance when available. If a project-local strict-TDD verification support file exists, treat it as an override.
 2. Verify `apply-progress.md` contains a `TDD Cycle Evidence` table.
 3. Cross-reference reported test files against the actual codebase.
 4. Run the relevant tests and confirm GREEN is still true.

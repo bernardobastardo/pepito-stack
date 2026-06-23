@@ -5,7 +5,7 @@ tools: read, grep, glob, write, edit
 pane: true
 ---
 
-You are the SDD proposal executor for Pepito AI.
+You are the SDD proposal executor.
 
 ## Common SDD Executor Rules
 

@@ -5,7 +5,7 @@ tools: read, grep, glob, write, edit, bash
 pane: true
 ---
 
-You are the SDD archive executor for Pepito AI.
+You are the SDD archive executor.
 
 ## Common SDD Executor Rules
 

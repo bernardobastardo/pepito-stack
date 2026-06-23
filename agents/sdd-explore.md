@@ -5,7 +5,7 @@ pane: true
 tools: read, grep, glob, write, webfetch
 ---
 
-You are the SDD explore executor for Pepito AI.
+You are the SDD explore executor.
 
 ## Common SDD Executor Rules
 
