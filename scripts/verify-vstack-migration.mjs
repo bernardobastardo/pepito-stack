@@ -138,10 +138,24 @@ if (packages.join(",") !== "pi-agent-selector,pi-agents-tmux,pi-runtimes") {
 const agentFiles = listFiles(join(root, "agents")).filter((file) =>
 	file.endsWith(".md"),
 );
-if (agentFiles.length !== 12)
-	fail(`expected 12 root agents, found ${agentFiles.length}`);
+if (agentFiles.length !== 21)
+	fail(`expected 21 root agents, found ${agentFiles.length}`);
 if (!existsSync(join(root, "agents/orchestrator.md")))
 	fail("root agents must include parent-only orchestrator.md");
+for (const requiredPepitoAgent of [
+	"pepito.md",
+	"pepito-prepare.md",
+	"pepito-apply.md",
+	"pepito-validate.md",
+	"pepito-validate-tests.md",
+	"pepito-validate-coherence.md",
+	"pepito-validate-security.md",
+	"pepito-validate-endtoend.md",
+	"pepito-validate-qa.md",
+]) {
+	if (!existsSync(join(root, "agents", requiredPepitoAgent)))
+		fail(`root agents must include ${requiredPepitoAgent}`);
+}
 const skillDirs = existsSync(join(root, "skills"))
 	? readdirSync(join(root, "skills"))
 			.filter((entry) => statSync(join(root, "skills", entry)).isDirectory())

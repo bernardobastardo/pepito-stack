@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "entries": {
+    "pepito-validate": {
+      "name": "pepito-validate",
+      "kind": "agent",
+      "source": "/home/bernat/personal/pepito-stack",
+      "harnesses": [
+        "pi"
+      ],
+      "method": "copy",
+      "installed_at": "2026-06-29T09:55:45Z",
+      "source_hash": "9c7922afb0650a6c"
+    },
+    "pepito-validate-coherence": {
+      "name": "pepito-validate-coherence",
+      "kind": "agent",
+      "source": "/home/bernat/personal/pepito-stack",
+      "harnesses": [
+        "pi"
+      ],
+      "method": "copy",
+      "installed_at": "2026-06-29T09:55:45Z",
+      "source_hash": "2dda5b0533224389"
+    },
+    "pepito-validate-endtoend": {
+      "name": "pepito-validate-endtoend",
+      "kind": "agent",
+      "source": "/home/bernat/personal/pepito-stack",
+      "harnesses": [
+        "pi"
+      ],
+      "method": "copy",
+      "installed_at": "2026-06-29T09:55:45Z",
+      "source_hash": "a4b535eb4b5470c1"
+    },
+    "pepito-validate-qa": {
+      "name": "pepito-validate-qa",
+      "kind": "agent",
+      "source": "/home/bernat/personal/pepito-stack",
+      "harnesses": [
+        "pi"
+      ],
+      "method": "copy",
+      "installed_at": "2026-06-29T09:55:45Z",
+      "source_hash": "4545db611697c037"
+    },
+    "pepito-validate-security": {
+      "name": "pepito-validate-security",
+      "kind": "agent",
+      "source": "/home/bernat/personal/pepito-stack",
+      "harnesses": [
+        "pi"
+      ],
+      "method": "copy",
+      "installed_at": "2026-06-29T09:55:45Z",
+      "source_hash": "f7cc6d393e0fca2a"
+    },
+    "pepito-validate-tests": {
+      "name": "pepito-validate-tests",
+      "kind": "agent",
+      "source": "/home/bernat/personal/pepito-stack",
+      "harnesses": [
+        "pi"
+      ],
+      "method": "copy",
+      "installed_at": "2026-06-29T09:55:45Z",
+      "source_hash": "bbb2dbeaaf518ef1"
+    }
+  }
+}
