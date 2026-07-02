@@ -1,0 +1,115 @@
+# ─────────────────────────────────────────────────────
+# vstack.toml — project-level agent customization
+#
+# Customize agent behavior for this project. These
+# settings are merged into generated agent files on
+# every install and refresh.
+#
+# Skills live in [agent-skills]. Generated frontmatter
+# overrides like model, effort, deny-tools, color, pane,
+# and Claude background/isolation/memory live in
+# harness-specific [agent-frontmatter.<harness>] tables.
+#
+# After editing, run:  vstack refresh
+# ─────────────────────────────────────────────────────
+
+
+
+# ── Launch Instructions ───────────────────────────────
+# Adds a "## Launch Instructions" section near the top
+# of each agent file. Use this for startup tasks, required
+# reading, or project-specific operating notes.
+# Examples:
+# rust = "Read docs/architecture.md before coding."
+# iced = """
+# Read docs/ui.md.
+# Update docs when UI architecture changes.
+# """
+#
+[agent-launch-instructions]
+
+pepito-validate = ""
+
+pepito-validate-coherence = ""
+
+pepito-validate-qa = ""
+
+pepito-validate-security = ""
+
+pepito-validate-tests = ""
+
+
+# ── Additional Instructions ──────────────────────────
+# Adds a "## Additional Instructions" section at the
+# bottom of each agent file. Project-specific rules,
+# conventions, or reminders for this agent.
+#
+[agent-additional-instructions]
+
+pepito-validate = ""
+
+pepito-validate-coherence = ""
+
+pepito-validate-qa = ""
+
+pepito-validate-security = ""
+
+pepito-validate-tests = ""
+
+
+# ── Skill Instructions ────────────────────────────────
+# Adds a "## Project Instructions" section at the
+# top of each skill's SKILL.md. Project-specific
+# context for how this skill applies to your codebase.
+# Won't overwrite the skill author's own instructions.
+#
+[skill-instructions]
+
+
+
+# ── Agent Skills ─────────────────────────────────────
+# Skills attached to each agent's frontmatter.
+# This is the single source of truth — add or remove
+# skills here and run `vstack refresh` to apply.
+#
+# Populated automatically at install time from source
+# mappings. You can freely add your own skills to any
+# agent's list (they don't need to be in the vstack
+# repo — local skill directories work too).
+#
+[agent-skills]
+
+# ── Agent Frontmatter ────────────────────────────────
+# vstack writes active defaults here for every installed agent.
+# Edit fields, then run `vstack refresh` to regenerate harness files.
+# Harness-specific entries apply only to that harness.
+# Fields: color, model, effort, deny-tools, allowed-subagents,
+# pane, background, isolation, memory, mode, sandbox-mode,
+# model-reasoning-effort, nickname-candidates.
+# Claude background is seeded from Pi pane on first install (pane=true -> false, pane=false -> true), then preserved on refresh.
+# Pi allowed-subagents is the restricted delegation allowlist for delegate_subagent (engineer default ['scout']; set [] to disable).
+# OpenCode maps colors to hex. Effort values are written verbatim per harness.
+#
+
+
+# ── Custom Hooks ─────────────────────────────────────
+# Project-local hooks not from the vstack source repo.
+# Each hook needs: event, command, and optional matcher.
+#
+# [[custom-hooks]]
+# event = "PreToolUse"      # PreToolUse | PostToolUse | PostCompact | TaskCompleted | Stop | SessionStart | UserPromptSubmit | PermissionRequest
+# matcher = "Bash"           # optional: Bash | Edit|Write | (omit for all)
+# command = "./scripts/my-hook.sh"
+# description = "What this hook does"     # inlined as instructions in non-Claude-Code harnesses
+# agents = "all"             # "all", a role ("engineer"), or a list ["rust", "iced"]
+
+[agent-frontmatter.pi]
+pepito-validate = { model = "openai/gpt-5.5", deny-tools = ["subagent", "get_subagent_result", "steer_subagent", "stop_subagent", "question"], allowed-subagents = ["pepito-validate-tests", "pepito-validate-coherence", "pepito-validate-security", "pepito-validate-qa"], pane = true }
+
+pepito-validate-coherence = { model = "openai/gpt-5.4-mini", deny-tools = ["subagent", "get_subagent_result", "steer_subagent", "stop_subagent", "delegate_subagent", "question", "tasks_write"], allowed-subagents = [], pane = false }
+
+pepito-validate-qa = { model = "openai/gpt-5.4-mini", deny-tools = ["subagent", "get_subagent_result", "steer_subagent", "stop_subagent", "delegate_subagent", "question", "tasks_write"], allowed-subagents = [], pane = false }
+
+pepito-validate-security = { model = "openai/gpt-5.4", deny-tools = ["subagent", "get_subagent_result", "steer_subagent", "stop_subagent", "delegate_subagent", "question", "tasks_write"], allowed-subagents = [], pane = false }
+
+pepito-validate-tests = { model = "openai/gpt-5.4-mini", deny-tools = ["subagent", "get_subagent_result", "steer_subagent", "stop_subagent", "delegate_subagent", "question", "tasks_write"], allowed-subagents = [], pane = false }

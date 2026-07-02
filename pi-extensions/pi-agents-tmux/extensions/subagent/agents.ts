@@ -18,6 +18,8 @@ import { effortFromModelId, normalizeReasoningEffort } from "./settings.js";
 
 export type AgentScope = "user" | "project" | "both";
 
+export const PI_SUBAGENT_AGENT_CATALOG_CWD_ENV = "PI_SUBAGENT_AGENT_CATALOG_CWD";
+
 export interface AgentConfig {
 	name: string;
 	description: string;

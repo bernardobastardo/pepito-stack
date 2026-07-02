@@ -5,7 +5,7 @@ import * as path from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { atomicWriteFile } from "./file-lock.js";
-import type { AgentConfig } from "./agents.js";
+import { PI_SUBAGENT_AGENT_CATALOG_CWD_ENV, type AgentConfig } from "./agents.js";
 import { delay, paneSessionModeToRecordMode } from "./format.js";
 import { safeFileName, shellQuote } from "./names.js";
 import {
@@ -570,6 +570,7 @@ async function writeLauncher(
 	runtimeRoot: string,
 	parentSessionId: string,
 	cwd: string,
+	agentCatalogCwd: string,
 	agent: AgentConfig,
 	model: string | undefined,
 	thinkingLevel: string | undefined,
@@ -604,6 +605,7 @@ async function writeLauncher(
 set -euo pipefail
 cd ${shellQuote(cwd)}
 export PI_SUBAGENT_CHILD_AGENT=${shellQuote(agent.name)}
+export ${PI_SUBAGENT_AGENT_CATALOG_CWD_ENV}=${shellQuote(agentCatalogCwd)}
 ${agent.color ? `export PI_SUBAGENT_CHILD_COLOR=${shellQuote(agent.color)}` : "unset PI_SUBAGENT_CHILD_COLOR"}
 export ${PI_SUBAGENT_CHILD_PANE_ENV}=1
 export PI_SUBAGENT_PARENT_SESSION_ID=${shellQuote(parentSessionId)}
@@ -631,6 +633,7 @@ export async function ensurePersistentPane(
 	runtimeRoot: string,
 	parentSessionId: string,
 	cwd: string,
+	agentCatalogCwd: string,
 	agent: AgentConfig,
 	parentModel: string | undefined,
 	parentThinkingLevel: string | undefined,
@@ -657,7 +660,7 @@ export async function ensurePersistentPane(
 		const selectedModel = selectedModelForAgent(agent, parentModel, cwd);
 		const selectedThinking = selectedThinkingLevelForAgent(parentThinkingLevel, cwd);
 		const selectedEffort = selectedEffortForAgent(agent, selectedModel, selectedThinking);
-		const paths = await writeLauncher(runtimeRoot, parentSessionId, cwd, agent, selectedModel, selectedThinking, activeTools);
+		const paths = await writeLauncher(runtimeRoot, parentSessionId, cwd, agentCatalogCwd, agent, selectedModel, selectedThinking, activeTools);
 		const windowName = `agent:${agent.name}`;
 		const placement = persistentPanePlacement(cwd);
 		const launched = await paneRuntime.launch({
@@ -746,6 +749,7 @@ export async function queuePersistentPaneTask(
 	runtimeRoot: string,
 	parentSessionId: string,
 	defaultCwd: string,
+	agentCatalogCwd: string,
 	agent: AgentConfig,
 	task: string,
 	cwd: string | undefined,
@@ -763,7 +767,7 @@ export async function queuePersistentPaneTask(
 		.find((record) => normalizedTaskForDedup(record.task) === normalizedTaskForDedup(task));
 	const ensureReusablePane = async () => {
 		try {
-			return await ensurePersistentPane(runtimeRoot, parentSessionId, effectiveCwd, agent, parentModel, parentThinkingLevel, activeTools);
+			return await ensurePersistentPane(runtimeRoot, parentSessionId, effectiveCwd, agentCatalogCwd, agent, parentModel, parentThinkingLevel, activeTools);
 		} catch (error) {
 			if (error instanceof PaneCwdStaleError && liveExisting) emitPaneCwdStale(pi, runtimeRoot, task, liveExisting, error.details, error.message);
 			throw error;
@@ -954,6 +958,7 @@ export async function migrateLegacyPackageRuntime(sessionId: string, runtimeRoot
 
 export async function runPersistentPaneAgent(
 	defaultCwd: string,
+	agentCatalogCwd: string,
 	runtimeRoot: string,
 	parentSessionId: string,
 	agents: AgentConfig[],
@@ -1034,7 +1039,7 @@ export async function runPersistentPaneAgent(
 
 	let queued: QueuedPaneTask;
 	try {
-		queued = await queuePersistentPaneTask(runtimeRoot, parentSessionId, defaultCwd, agent, task, cwd, parentModel, parentThinkingLevel, pi, pi.getActiveTools());
+		queued = await queuePersistentPaneTask(runtimeRoot, parentSessionId, defaultCwd, agentCatalogCwd, agent, task, cwd, parentModel, parentThinkingLevel, pi, pi.getActiveTools());
 	} catch (error) {
 		if (!(error instanceof PaneCwdStaleError)) throw error;
 		const stderr = error.message;

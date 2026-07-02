@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { formatSize, getMarkdownTheme, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { discoverAgents, formatAgentList, type AgentConfig, type AgentScope } from "./agents.js";
+import { PI_SUBAGENT_AGENT_CATALOG_CWD_ENV, discoverAgents, formatAgentList, type AgentConfig, type AgentScope } from "./agents.js";
 import { registerAgentsCommands } from "./agents-command.js";
 import {
 	activeDashboardItems,
@@ -401,6 +401,8 @@ export default function (pi: ExtensionAPI) {
 
 	const childAgentName = process.env.PI_SUBAGENT_CHILD_AGENT;
 	const childOwnsVisiblePane = envFlag(process.env[PI_SUBAGENT_CHILD_PANE_ENV]);
+	const childAgentCatalogCwd = process.env[PI_SUBAGENT_AGENT_CATALOG_CWD_ENV]?.trim();
+	const delegationDiscoveryCwd = (cwd: string) => childAgentCatalogCwd || cwd;
 	const statuslineBridge: SubagentStatuslineBridge = {
 		getCurrentSubagent(cwd?: string) {
 			return resolveSubagentStatuslineInfo(childAgentName, cwd);
@@ -1654,7 +1656,7 @@ export default function (pi: ExtensionAPI) {
 		const hasDelegate = activeTools.includes("delegate_subagent");
 		if (!hasSubagent && !hasDelegate) return;
 
-		const discovery = discoverAgents(ctx.cwd, "project");
+		const discovery = discoverAgents(delegationDiscoveryCwd(ctx.cwd), "project");
 		if (discovery.agents.length === 0) return;
 
 		// Full orchestrator tool: emit the complete project agent list so the
@@ -1723,7 +1725,8 @@ export default function (pi: ExtensionAPI) {
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const callerName = childAgentName?.trim();
 			const agentScope: AgentScope = "project";
-			const discovery = discoverAgents(ctx.cwd, agentScope);
+			const discoveryCwd = delegationDiscoveryCwd(ctx.cwd);
+			const discovery = discoverAgents(discoveryCwd, agentScope);
 			const agents = discovery.agents;
 			const parentModel = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
 			const parentThinkingLevel = pi.getThinkingLevel();
@@ -1811,6 +1814,7 @@ export default function (pi: ExtensionAPI) {
 				agent: requestedTarget,
 				agents,
 				cwd: ctx.cwd,
+				agentCatalogCwd: discoveryCwd,
 				cwdOverride: params.cwd,
 				forceSpawn: false,
 				makeDetails,
@@ -1914,6 +1918,7 @@ export default function (pi: ExtensionAPI) {
 			if (params.chain && params.chain.length > 0) {
 				return runChainDispatch({
 					agents,
+					agentCatalogCwd: ctx.cwd,
 					chain: params.chain as Array<{ agent: string; task: string; cwd?: string; sessionKey?: string }>,
 					cwd: ctx.cwd,
 					forceSpawn: params.forceSpawn ?? false,
@@ -1934,6 +1939,7 @@ export default function (pi: ExtensionAPI) {
 			if (params.tasks && params.tasks.length > 0) {
 				return runParallelDispatch({
 					agents,
+					agentCatalogCwd: ctx.cwd,
 					cwd: ctx.cwd,
 					forceSpawn: params.forceSpawn ?? false,
 					makeDetails,
@@ -1955,6 +1961,7 @@ export default function (pi: ExtensionAPI) {
 				return runSingleDispatch({
 					agent: params.agent,
 					agents,
+					agentCatalogCwd: ctx.cwd,
 					cwd: ctx.cwd,
 					cwdOverride: params.cwd,
 					forceSpawn: params.forceSpawn ?? false,

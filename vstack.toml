@@ -8,9 +8,11 @@ orchestrator = { color = "#f97316", model = "openai/gpt-5.5", model-reasoning-ef
 pepito = { color = "#22c55e", model = "openai/gpt-5.5", model-reasoning-effort = "high", mode = "primary" }
 
 [agent-frontmatter.pi]
-pepito-validate = { allowed-subagents = ["pepito-validate-tests", "pepito-validate-coherence", "pepito-validate-security", "pepito-validate-endtoend", "pepito-validate-qa"] }
-pepito-validate-tests = { pane = false }
-pepito-validate-coherence = { pane = false }
-pepito-validate-security = { pane = false }
-pepito-validate-endtoend = { pane = false }
-pepito-validate-qa = { pane = false }
+pepito-prepare = { model = "openai/gpt-5.5" }
+pepito-apply = { model = "openai/gpt-5.4" }
+task-git-manager = { model = "openai/gpt-5.4-mini" }
+pepito-validate = { model = "openai/gpt-5.5", allowed-subagents = ["pepito-validate-tests", "pepito-validate-coherence", "pepito-validate-security", "pepito-validate-qa"] }
+pepito-validate-tests = { model = "openai/gpt-5.4-mini", pane = false }
+pepito-validate-coherence = { model = "openai/gpt-5.4-mini", pane = false }
+pepito-validate-security = { model = "openai/gpt-5.4", pane = false }
+pepito-validate-qa = { model = "openai/gpt-5.4-mini", pane = false }

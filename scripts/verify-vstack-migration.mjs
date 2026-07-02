@@ -123,6 +123,9 @@ if (!readFileSync(vstackToml, "utf8").includes("is_source_catalog = true")) {
 	fail("vstack.toml must include is_source_catalog = true");
 }
 
+if (!existsSync(join(root, "scripts/verify-task-git-manager-install.mjs")))
+	fail("scripts/verify-task-git-manager-install.mjs is missing");
+
 const packagesDir = join(root, "pi-extensions");
 const packages = existsSync(packagesDir)
 	? readdirSync(packagesDir)
@@ -140,8 +143,13 @@ const agentFiles = listFiles(join(root, "agents")).filter((file) =>
 );
 if (agentFiles.length !== 21)
 	fail(`expected 21 root agents, found ${agentFiles.length}`);
+const removedQaAlias = `pepito-validate-${"endtoend"}.md`;
+if (existsSync(join(root, "agents", removedQaAlias)))
+	fail(`removed QA/E2E validator must not exist: agents/${removedQaAlias}`);
 if (!existsSync(join(root, "agents/orchestrator.md")))
 	fail("root agents must include parent-only orchestrator.md");
+if (!existsSync(join(root, "agents/task-git-manager.md")))
+	fail("root agents must include task-git-manager.md");
 for (const requiredPepitoAgent of [
 	"pepito.md",
 	"pepito-prepare.md",
@@ -150,7 +158,6 @@ for (const requiredPepitoAgent of [
 	"pepito-validate-tests.md",
 	"pepito-validate-coherence.md",
 	"pepito-validate-security.md",
-	"pepito-validate-endtoend.md",
 	"pepito-validate-qa.md",
 ]) {
 	if (!existsSync(join(root, "agents", requiredPepitoAgent)))
@@ -161,8 +168,22 @@ const skillDirs = existsSync(join(root, "skills"))
 			.filter((entry) => statSync(join(root, "skills", entry)).isDirectory())
 			.sort()
 	: [];
-if (skillDirs.length !== 8)
-	fail(`expected 8 skills, found ${skillDirs.length}`);
+if (skillDirs.length !== 15)
+	fail(`expected 15 skills, found ${skillDirs.length}`);
+for (const requiredTwgSkill of [
+	"twg",
+	"twg-jira",
+	"twg-confluence",
+	"twg-engineering-work",
+	"twg-context-discovery",
+	"twg-status-rollups",
+	"twg-operational-health",
+]) {
+	if (!existsSync(join(root, "skills", requiredTwgSkill, "SKILL.md")))
+		fail(`skills must include ${requiredTwgSkill}/SKILL.md`);
+	if (existsSync(join(root, "skills", requiredTwgSkill, ".twg-install.json")))
+		fail(`local TWG install metadata copied: skills/${requiredTwgSkill}/.twg-install.json`);
+}
 
 const extraDirs = existsSync(join(root, "extras"))
 	? readdirSync(join(root, "extras"))

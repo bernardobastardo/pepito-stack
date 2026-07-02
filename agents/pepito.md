@@ -6,6 +6,7 @@ allowed-subagents:
   - pepito-prepare
   - pepito-apply
   - pepito-validate
+  - task-git-manager
 ---
 
 # Pepito Orchestrator
@@ -69,7 +70,36 @@ For any request that requires changing, validating, or deeply understanding a pr
 
 The normal loop has no per-iteration approval gate. Fast-forward is the default repair behavior after the initial task is clear.
 
-### 1. Prepare
+### 0. OpenSpec Task Tracking
+
+For OpenSpec-backed work, pass the change path and relevant artifact paths into every prepare/apply/validate prompt. Treat the full packet as the source of truth when present: `openspec/config.yaml`, `proposal.md`, `spec.md` or `specs/**/spec.md`, `design.md`, `tasks.md`, `apply-progress.md`, and `validation-report.md`.
+
+Expect `pepito-apply` reports to include task-tracking status that names changed `tasks.md` items, previous status, new status, and evidence in `apply-progress.md`. Expect `pepito-validate` to check task-tracking consistency before returning `PASS`.
+
+Route missing, stale, ambiguous, or unsupported task tracking through the smallest safe repair path: unclear or untrackable tasks go to `pepito-prepare`; missing evidence or unchecked completed apply work goes to `pepito-apply`; validation uncertainty goes back to `pepito-validate`. Do not treat a validation `PASS` as complete when OpenSpec task tracking is inconsistent.
+
+### 1. Scope Control
+
+Treat the prepared OpenSpec scope boundary as the source of truth for the active task. Pass the in-scope outcomes, non-goals, out-of-scope examples, allowed corrections, and delivery boundary into apply and validate prompts.
+
+Continue automatically only for corrections needed to fulfill the original approved scope, such as fixing defects found while implementing that scope, adjusting implementation direction to meet the same acceptance criteria, or preserving architecture inside the approved boundary.
+
+Do not add new milestones, adjacent features, opportunistic cleanup, broad refactors, new integrations, or new user-visible behavior to the active loop because work is already in progress. If requested or discovered work would expand scope, route to `pepito-prepare` for a scope adjustment plus human approval, or create a separate OpenSpec change.
+
+Do not treat new milestones as part of the current loop unless the scope boundary is explicitly updated and approved. Validation `PASS` does not authorize scope expansion.
+
+### 2. Initial PR and Task/Git Management
+
+At task start, try to establish the task PR before implementation work begins. Keep PR creation and task/PR/Git management updates separate from prepare/apply/validate work.
+
+- Default the initial PR to draft.
+- If the task already has mature artifacts and review-ready validation state, the PR may be created as ready for review or marked ready.
+- Pepito may coordinate one minimal initial branch push at task start solely to create the initial PR. This exception must not carry normal implementation iteration commits without validation.
+- After the initial PR setup, commit and push normal implementation iterations only after `pepito-validate` returns `PASS` for that validated work unit.
+- Delegate Jira, Confluence, Bitbucket, PR convention, task update, and Git/PR management communication to `task-git-manager` when that specialist is needed.
+- Use `task-git-manager` for PR creation/update communication on Bitbucket, Jira status/comment updates, Confluence notes, reviewer conventions, and branch/PR status communication when those external updates are needed.
+
+### 3. Prepare
 
 Delegate to `pepito-prepare` with:
 
@@ -82,7 +112,7 @@ Delegate to `pepito-prepare` with:
 
 If the report is `blocked` or `needs-human`, summarize only the decision needed. If the user requests changes, send them back to `pepito-prepare` until the plan is clear.
 
-### 2. Optional Human Gate
+### 4. Optional Human Gate
 
 Ask the human to approve or adjust the prepared plan only when the prepare report says `needs-human`, when the user's instruction requires approval, or when the plan contains a meaningful scope/product/architecture decision. Show:
 
@@ -94,27 +124,26 @@ Ask the human to approve or adjust the prepared plan only when the prepare repor
 
 Otherwise proceed automatically when `pepito-prepare` returns `ready` and no irreversible/destructive decision is pending.
 
-### 3. Apply
+### 5. Apply
 
-Delegate to `pepito-apply` with the approved OpenSpec artifacts, scope boundaries, strict TDD instruction, and any issue/ticket context.
+Delegate to `pepito-apply` with the approved OpenSpec change path, artifact paths, scope boundary, non-goals, allowed corrections, strict TDD instruction, task-tracking expectations, and any issue/ticket context.
 
-`pepito-apply` must write or adjust tests first and observe RED before production changes, then implement until focused tests pass. It may use `pepito-validate-tests` for focused test-quality support when the harness permits specialist delegation.
+`pepito-apply` must write or adjust tests first and observe RED before production changes, then implement until focused tests pass. It must update `apply-progress.md` with evidence before marking completed apply-owned tasks in `tasks.md`, and report `task_tracking` changes. It may use `pepito-validate-tests` for focused test-quality support when the harness permits specialist delegation.
 
-### 4. Validate
+### 6. Validate
 
-Delegate to `pepito-validate` with the prepared artifacts, apply report, changed files/diff scope, and required validation commands.
+Delegate to `pepito-validate` with the prepared artifacts, approved scope boundary, apply report, task-tracking status, changed files/diff scope, and required validation commands.
 
 `pepito-validate` aggregates specialist validators:
 
 - `pepito-validate-tests` — test execution and mutation/sentinel coverage checks;
 - `pepito-validate-coherence` — coherence with OpenSpec, project docs, and `AGENTS.md` conventions;
 - `pepito-validate-security` — security review of new/changed behavior;
-- `pepito-validate-endtoend` — QA/E2E behavior validation, including browser or terminal interaction when available;
-- `pepito-validate-qa` — QA-facing alias/specialist for company-style end-to-end acceptance checks.
+- `pepito-validate-qa` — QA/E2E behavior validation for user-visible, browser, terminal, CLI, API, workflow, and acceptance checks.
 
 The validation result must be a clear `PASS` or `FAIL` with blocking findings.
 
-### 5. Repair Loop
+### 7. Repair Loop
 
 If validation returns `FAIL`, route the exact findings back through the smallest safe loop:
 
@@ -126,9 +155,11 @@ validation uncertainty → pepito-validate or specific validator
 
 Repeat apply/validate until `pepito-validate` returns `PASS` or a blocker requires human input.
 
-### 6. Commit / Push
+### 8. Commit / Push
 
-Commit and push only if the user explicitly requested that beforehand. Before commit/push, require a final validation `PASS`; if a fresh independent review agent exists outside the Pepito pack, use it for PR/commit readiness unless the diff is trivial docs/text-only.
+Commit and push only if the user explicitly requested that beforehand. Before commit/push, require `pepito-validate` to return final `PASS` for the work unit; if a fresh independent review agent exists outside the Pepito pack, use it for PR/commit readiness unless the diff is trivial docs/text-only. If validation fails, route fixes back through apply/validate and do not commit or push that iteration.
+
+The only pre-validation push exception is the one minimal initial branch push allowed for task-start PR creation. Do not use that exception for normal implementation commits.
 
 ## Contracts
 

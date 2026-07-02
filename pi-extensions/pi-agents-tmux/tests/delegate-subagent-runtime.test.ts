@@ -21,6 +21,7 @@ interface Harness {
 	piUserDir: string;
 	tools: Map<string, RegisteredTool>;
 	previousEnv: {
+		catalogCwd?: string;
 		child?: string;
 		dir?: string;
 		bridgeParent?: string;
@@ -65,6 +66,7 @@ function makeFakeCtx(cwd: string): any {
 function setup(callerEnv: string | undefined): Harness {
 	const { cwd, piUserDir } = createTempProject();
 	const previousEnv = {
+		catalogCwd: process.env.PI_SUBAGENT_AGENT_CATALOG_CWD,
 		child: process.env.PI_SUBAGENT_CHILD_AGENT,
 		dir: process.env.PI_CODING_AGENT_DIR,
 		bridgeParent: process.env.PI_BRIDGE_PARENT_SESSION_ID,
@@ -74,6 +76,7 @@ function setup(callerEnv: string | undefined): Harness {
 	if (callerEnv === undefined) delete process.env.PI_SUBAGENT_CHILD_AGENT;
 	else process.env.PI_SUBAGENT_CHILD_AGENT = callerEnv;
 	process.env.PI_CODING_AGENT_DIR = piUserDir;
+	delete process.env.PI_SUBAGENT_AGENT_CATALOG_CWD;
 	delete process.env.PI_BRIDGE_PARENT_SESSION_ID;
 	delete process.env.PI_BRIDGE_CHILD_ROLE;
 	delete process.env.PI_SUBAGENT_PARENT_SESSION_ID;
@@ -83,6 +86,8 @@ function setup(callerEnv: string | undefined): Harness {
 function teardown(harness: Harness): void {
 	const { previousEnv, cwd } = harness;
 	setSingleAgentSpawnForTests();
+	if (previousEnv.catalogCwd === undefined) delete process.env.PI_SUBAGENT_AGENT_CATALOG_CWD;
+	else process.env.PI_SUBAGENT_AGENT_CATALOG_CWD = previousEnv.catalogCwd;
 	if (previousEnv.child === undefined) delete process.env.PI_SUBAGENT_CHILD_AGENT;
 	else process.env.PI_SUBAGENT_CHILD_AGENT = previousEnv.child;
 	if (previousEnv.dir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -197,7 +202,35 @@ describe("delegate_subagent runtime behavior (issue #228)", () => {
 		expect(calls).toHaveLength(1);
 		// Child identity env (issue #228) is set, bridge env is stripped.
 		expect(calls[0]?.env?.PI_SUBAGENT_CHILD_AGENT).toBe("scout");
+		expect(calls[0]?.env?.PI_SUBAGENT_AGENT_CATALOG_CWD).toBe(harness.cwd);
 		expect(calls[0]?.env?.PI_BRIDGE_PARENT_SESSION_ID).toBeUndefined();
+	});
+
+	test("authorizes delegate_subagent from catalog cwd when worker cwd has no project agents", async () => {
+		harness = setup("rust");
+		writeAgent(harness.cwd, "rust", ["allowed-subagents: scout"]);
+		writeAgent(harness.cwd, "scout", []);
+		const workloadCwd = mkdtempSync(join(tmpdir(), "delegate-subagent-workload-"));
+		process.env.PI_SUBAGENT_AGENT_CATALOG_CWD = harness.cwd;
+		try {
+			await installExtension(harness);
+			const calls = installSpawnSuccess();
+			const tool = harness.tools.get("delegate_subagent")!;
+			const result = await tool.execute(
+				"call-1",
+				{ agent: "scout", task: "Map the workload area.", cwd: workloadCwd },
+				undefined,
+				undefined,
+				makeFakeCtx(workloadCwd),
+			);
+			expect(result.isError).toBeFalsy();
+			expect(result.details.projectAgentsDir).toBe(join(harness.cwd, ".pi", "agents"));
+			expect(calls).toHaveLength(1);
+			expect(calls[0]?.env?.PI_SUBAGENT_CHILD_AGENT).toBe("scout");
+			expect(calls[0]?.env?.PI_SUBAGENT_AGENT_CATALOG_CWD).toBe(harness.cwd);
+		} finally {
+			rmSync(workloadCwd, { force: true, recursive: true });
+		}
 	});
 
 	test("refuses when caller identity is missing (no PI_SUBAGENT_CHILD_AGENT)", async () => {

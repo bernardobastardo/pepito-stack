@@ -9,8 +9,8 @@
         "pi"
       ],
       "method": "copy",
-      "installed_at": "2026-06-29T09:55:45Z",
-      "source_hash": "9c7922afb0650a6c"
+      "installed_at": "2026-07-01T19:17:24Z",
+      "source_hash": "e9affab1f0a816e6"
     },
     "pepito-validate-coherence": {
       "name": "pepito-validate-coherence",
@@ -20,19 +20,8 @@
         "pi"
       ],
       "method": "copy",
-      "installed_at": "2026-06-29T09:55:45Z",
-      "source_hash": "2dda5b0533224389"
-    },
-    "pepito-validate-endtoend": {
-      "name": "pepito-validate-endtoend",
-      "kind": "agent",
-      "source": "/home/bernat/personal/pepito-stack",
-      "harnesses": [
-        "pi"
-      ],
-      "method": "copy",
-      "installed_at": "2026-06-29T09:55:45Z",
-      "source_hash": "a4b535eb4b5470c1"
+      "installed_at": "2026-07-01T19:17:24Z",
+      "source_hash": "d9de6d816ec3d7aa"
     },
     "pepito-validate-qa": {
       "name": "pepito-validate-qa",
@@ -42,8 +31,8 @@
         "pi"
       ],
       "method": "copy",
-      "installed_at": "2026-06-29T09:55:45Z",
-      "source_hash": "4545db611697c037"
+      "installed_at": "2026-07-01T19:17:24Z",
+      "source_hash": "f6277fcd255c1d04"
     },
     "pepito-validate-security": {
       "name": "pepito-validate-security",
@@ -53,8 +42,8 @@
         "pi"
       ],
       "method": "copy",
-      "installed_at": "2026-06-29T09:55:45Z",
-      "source_hash": "f7cc6d393e0fca2a"
+      "installed_at": "2026-07-01T19:17:24Z",
+      "source_hash": "e15052a93d44c50e"
     },
     "pepito-validate-tests": {
       "name": "pepito-validate-tests",
@@ -64,8 +53,8 @@
         "pi"
       ],
       "method": "copy",
-      "installed_at": "2026-06-29T09:55:45Z",
-      "source_hash": "bbb2dbeaaf518ef1"
+      "installed_at": "2026-07-01T19:17:24Z",
+      "source_hash": "ad4e47cfd9352ebb"
     }
   }
 }

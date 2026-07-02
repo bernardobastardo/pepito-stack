@@ -11,7 +11,7 @@ import {
 	type ExtensionAPI,
 	type TruncationResult,
 } from "@earendil-works/pi-coding-agent";
-import type { AgentConfig } from "./agents.js";
+import { PI_SUBAGENT_AGENT_CATALOG_CWD_ENV, type AgentConfig } from "./agents.js";
 import { sanitizeCwdSnapshotText, setGitExecFileForTests as setSnapshotGitExecFileForTests, snapshotCwdGitState } from "./cwd-snapshot.js";
 import { getFinalOutput, stringifyError } from "./format.js";
 import { safeFileName } from "./names.js";
@@ -399,6 +399,7 @@ export async function runSingleAgent(
 	onUpdate: OnUpdateCallback | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
 	sessionKey?: string,
+	agentCatalogCwd = defaultCwd,
 ): Promise<SingleResult> {
 	const agent = agents.find((a) => a.name === agentName);
 
@@ -450,6 +451,7 @@ export async function runSingleAgent(
 
 	const first = await runSingleAgentAttempt(
 		defaultCwd,
+		agentCatalogCwd,
 		runtimeRoot,
 		agent,
 		agentName,
@@ -490,6 +492,7 @@ export async function runSingleAgent(
 
 	const retry = await runSingleAgentAttempt(
 		defaultCwd,
+		agentCatalogCwd,
 		runtimeRoot,
 		agent,
 		agentName,
@@ -531,6 +534,7 @@ export async function runSingleAgent(
 
 async function runSingleAgentAttempt(
 	defaultCwd: string,
+	agentCatalogCwd: string,
 	runtimeRoot: string,
 	agent: AgentConfig,
 	agentName: string,
@@ -653,6 +657,7 @@ async function runSingleAgentAttempt(
 			// `runtimeSessionId()` would attach the child to the wrong
 			// runtime root.
 			const childEnv: NodeJS.ProcessEnv = { ...process.env, PI_SUBAGENT_CHILD_AGENT: agent.name };
+			childEnv[PI_SUBAGENT_AGENT_CATALOG_CWD_ENV] = agentCatalogCwd;
 			if (agent.color) childEnv.PI_SUBAGENT_CHILD_COLOR = agent.color;
 			else delete childEnv.PI_SUBAGENT_CHILD_COLOR;
 			delete childEnv[PI_SUBAGENT_CHILD_PANE_ENV];

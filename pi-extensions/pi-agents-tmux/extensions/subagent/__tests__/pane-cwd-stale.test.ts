@@ -90,6 +90,7 @@ describe("persistent pane cwd preflight", () => {
 
 			const result = await runPersistentPaneAgent(
 				requestedCwd,
+				requestedCwd,
 				runtimeRoot,
 				"parent-session",
 				[testAgent()],
@@ -158,6 +159,7 @@ describe("persistent pane cwd preflight", () => {
 			});
 
 			const result = await runPersistentPaneAgent(
+				requestedCwd,
 				requestedCwd,
 				runtimeRoot,
 				"parent-session",

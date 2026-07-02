@@ -41,6 +41,7 @@ type ToolTextResult = {
 
 interface DispatchFlowContext {
 	agents: AgentConfig[];
+	agentCatalogCwd: string;
 	cwd: string;
 	forceSpawn?: boolean;
 	makeDetails: (mode: "single" | "parallel" | "chain") => (results: SingleResult[]) => SubagentDetails;
@@ -214,6 +215,7 @@ export async function runChainDispatch(
 		const result = stepAgent?.pane
 			? await runPersistentPaneAgent(
 					flow.cwd,
+					flow.agentCatalogCwd,
 					flow.runtimeRoot,
 					flow.parentSessionId,
 					flow.agents,
@@ -243,6 +245,7 @@ export async function runChainDispatch(
 					chainUpdate,
 					flow.makeDetails("chain"),
 					step.sessionKey,
+					flow.agentCatalogCwd,
 				);
 		results.push(result);
 		if (!stepAgent?.pane) {
@@ -389,6 +392,7 @@ export async function runParallelDispatch(
 			const result = taskAgent?.pane
 				? await runPersistentPaneAgent(
 						flow.cwd,
+						flow.agentCatalogCwd,
 						flow.runtimeRoot,
 						flow.parentSessionId,
 						flow.agents,
@@ -424,6 +428,7 @@ export async function runParallelDispatch(
 						},
 						flow.makeDetails("parallel"),
 						t.sessionKey,
+						flow.agentCatalogCwd,
 					);
 			allResults[index] = result;
 			if (!taskAgent?.pane) await updateOneshotDashboard(result, true);
@@ -490,6 +495,7 @@ export async function runSingleDispatch(
 	const result = agent?.pane
 		? await runPersistentPaneAgent(
 				flow.cwd,
+				flow.agentCatalogCwd,
 				flow.runtimeRoot,
 				flow.parentSessionId,
 				flow.agents,
@@ -519,6 +525,7 @@ export async function runSingleDispatch(
 				flow.onUpdate,
 				flow.makeDetails("single"),
 				flow.sessionKey,
+				flow.agentCatalogCwd,
 			);
 	if (!agent?.pane) {
 		flow.updateDashboard({
