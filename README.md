@@ -4,7 +4,7 @@ Pepito Stack is a vstack source catalog for Pepito AI runtime assets.
 
 ## Included scope
 
-- `agents/*.md` — SDD phase agents copied from `pepito-agent/assets/agents`, the parent-session `orchestrator` prompt from `pepito-agent/assets/orchestrator.md`, the Pepito prepare/apply/validate agent pack, and the Task Git Manager agent.
+- `agents/*.md` — SDD phase agents copied from `pepito-agent/assets/agents`, the parent-session `orchestrator` prompt from `pepito-agent/assets/orchestrator.md`, the Pepito prepare/apply agent pair plus the four direct validator agents, and the Task Git Manager agent.
 - `skills/**` — Pepito skills copied from `pepito-agent/skills` plus the captured TWG skill family for Jira, Confluence, Bitbucket, context discovery, status rollups, and operational health.
 - `pi-extensions/pi-agents-tmux` — tmux-backed visible subagent runtime for Pi.
 - `pi-extensions/pi-agent-selector` — standalone agent persona selector with editor Tab autocomplete.

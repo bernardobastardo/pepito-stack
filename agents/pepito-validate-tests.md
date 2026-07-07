@@ -4,7 +4,7 @@ description: Validate Pepito test execution and test adequacy with mutation/sent
 role: reviewer
 tools: read, grep, glob, write, edit, bash
 mode: subagent
-pane: false
+pane: true
 ---
 
 # Pepito Validate Tests

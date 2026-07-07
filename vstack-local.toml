@@ -14,7 +14,6 @@
 # ─────────────────────────────────────────────────────
 
 
-
 # ── Launch Instructions ───────────────────────────────
 # Adds a "## Launch Instructions" section near the top
 # of each agent file. Use this for startup tasks, required
@@ -27,8 +26,6 @@
 # """
 #
 [agent-launch-instructions]
-
-pepito-validate = ""
 
 pepito-validate-coherence = ""
 
@@ -45,8 +42,6 @@ pepito-validate-tests = ""
 # conventions, or reminders for this agent.
 #
 [agent-additional-instructions]
-
-pepito-validate = ""
 
 pepito-validate-coherence = ""
 
@@ -91,21 +86,9 @@ pepito-validate-tests = ""
 # OpenCode maps colors to hex. Effort values are written verbatim per harness.
 #
 
-
-# ── Custom Hooks ─────────────────────────────────────
-# Project-local hooks not from the vstack source repo.
-# Each hook needs: event, command, and optional matcher.
-#
-# [[custom-hooks]]
-# event = "PreToolUse"      # PreToolUse | PostToolUse | PostCompact | TaskCompleted | Stop | SessionStart | UserPromptSubmit | PermissionRequest
-# matcher = "Bash"           # optional: Bash | Edit|Write | (omit for all)
-# command = "./scripts/my-hook.sh"
-# description = "What this hook does"     # inlined as instructions in non-Claude-Code harnesses
-# agents = "all"             # "all", a role ("engineer"), or a list ["rust", "iced"]
-
+# Pi-specific frontmatter values. The Pi /agents popup edits
+# vstack-managed entries in this file, then `vstack refresh` applies them.
 [agent-frontmatter.pi]
-pepito-validate = { model = "openai/gpt-5.5", deny-tools = ["subagent", "get_subagent_result", "steer_subagent", "stop_subagent", "question"], allowed-subagents = ["pepito-validate-tests", "pepito-validate-coherence", "pepito-validate-security", "pepito-validate-qa"], pane = true }
-
 pepito-validate-coherence = { model = "openai/gpt-5.4-mini", deny-tools = ["subagent", "get_subagent_result", "steer_subagent", "stop_subagent", "delegate_subagent", "question", "tasks_write"], allowed-subagents = [], pane = false }
 
 pepito-validate-qa = { model = "openai/gpt-5.4-mini", deny-tools = ["subagent", "get_subagent_result", "steer_subagent", "stop_subagent", "delegate_subagent", "question", "tasks_write"], allowed-subagents = [], pane = false }

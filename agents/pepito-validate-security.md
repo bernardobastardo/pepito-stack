@@ -4,7 +4,7 @@ description: Perform focused security validation of Pepito-applied code changes.
 role: reviewer
 tools: read, grep, glob, write, bash
 mode: subagent
-pane: false
+pane: true
 ---
 
 # Pepito Validate Security

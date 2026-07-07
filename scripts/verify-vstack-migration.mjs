@@ -141,11 +141,13 @@ if (packages.join(",") !== "pi-agent-selector,pi-agents-tmux,pi-runtimes") {
 const agentFiles = listFiles(join(root, "agents")).filter((file) =>
 	file.endsWith(".md"),
 );
-if (agentFiles.length !== 21)
-	fail(`expected 21 root agents, found ${agentFiles.length}`);
+if (agentFiles.length !== 20)
+	fail(`expected 20 root agents, found ${agentFiles.length}`);
 const removedQaAlias = `pepito-validate-${"endtoend"}.md`;
 if (existsSync(join(root, "agents", removedQaAlias)))
 	fail(`removed QA/E2E validator must not exist: agents/${removedQaAlias}`);
+if (existsSync(join(root, "agents", "pepito-validate.md")))
+	fail("removed general validator must not exist: agents/pepito-validate.md");
 if (!existsSync(join(root, "agents/orchestrator.md")))
 	fail("root agents must include parent-only orchestrator.md");
 if (!existsSync(join(root, "agents/task-git-manager.md")))
@@ -154,7 +156,6 @@ for (const requiredPepitoAgent of [
 	"pepito.md",
 	"pepito-prepare.md",
 	"pepito-apply.md",
-	"pepito-validate.md",
 	"pepito-validate-tests.md",
 	"pepito-validate-coherence.md",
 	"pepito-validate-security.md",

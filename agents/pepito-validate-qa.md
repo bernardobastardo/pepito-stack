@@ -4,7 +4,7 @@ description: Perform Pepito QA/E2E validation of the requested behavior from the
 role: reviewer
 tools: read, grep, glob, write, bash, webfetch
 mode: subagent
-pane: false
+pane: true
 ---
 
 # Pepito Validate QA
